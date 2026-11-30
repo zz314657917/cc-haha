@@ -2,11 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { supportsWindowsStableUpdates, LUOYE_UPDATE_FEED } from './services/updater'
 
 const root = existsSync(path.resolve('electron/main.ts')) ? process.cwd() : path.resolve('desktop')
 const main = readFileSync(path.join(root, 'electron/main.ts'), 'utf8')
-const factory = main.slice(main.indexOf('function getUpdaterService()'), main.indexOf('function nodePtyRuntimeCacheDir()'))
+const factory = ts.transpile(main.slice(main.indexOf('function getUpdaterService()'), main.indexOf('function nodePtyRuntimeCacheDir()')), { target: ts.ScriptTarget.ES2022 })
 
 describe('manual Windows updates', () => {
   it('only enables release builds on packaged Windows', () => {
@@ -20,7 +21,7 @@ describe('manual Windows updates', () => {
   it('does not access the real updater in unsupported or offline smoke environments', () => {
     const fake = { checkForUpdates: vi.fn() }
     const context = {
-      process: { env: {} }, updaterService: null, supportsManualUpdates: () => false,
+      electronHostDiagnosticsFile: () => undefined, process: { env: {} }, updaterService: null, supportsManualUpdates: () => false,
       createUpdateSmokeUpdaterFromEnv: vi.fn().mockReturnValue(null),
       ElectronUpdaterService: class { constructor(readonly updater: unknown) {} },
       get autoUpdater() { throw new Error('real updater touched') },
@@ -35,7 +36,7 @@ describe('manual Windows updates', () => {
     const result = runInNewContext(`${factory};getUpdaterService()`, {
       updaterService: null, autoUpdater, LUOYE_UPDATE_FEED, path,
       supportsManualUpdates: () => true, createUpdateSmokeUpdaterFromEnv: () => null,
-      process: { env: {}, resourcesPath: 'fixture' },
+      electronHostDiagnosticsFile: () => undefined, process: { env: {}, resourcesPath: 'fixture' },
       ElectronUpdaterService: class { constructor(readonly updater: unknown) {} },
     })
     expect(result.updater).toBe(autoUpdater)

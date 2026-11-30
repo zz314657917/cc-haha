@@ -1,6 +1,7 @@
 // desktop/src/stores/providerStore.ts
 
 import { create } from 'zustand'
+import { modelsApi } from '../api/models'
 import { providersApi } from '../api/providers'
 import { useChatStore } from './chatStore'
 import { useSessionRuntimeStore } from './sessionRuntimeStore'
@@ -18,8 +19,16 @@ import {
   DEEPSEEK_ACCOUNT_PROVIDER_ID,
 } from '../constants/deepseekAccountProvider'
 import { BUNDLED_PROVIDER_PRESETS } from '../config/providerPresets'
+import {
+  clearAntigravityCachedCatalog,
+  readAntigravityCachedCatalog,
+  readAntigravityEnabled,
+  writeAntigravityCachedCatalog,
+  writeAntigravityEnabled,
+} from '../lib/antigravityPreferences'
 import { resolveProviderRuntimeModelId, resolveProviderSlotModelId } from '../lib/runtimeSelection'
 import type {
+  AntigravityStatus,
   SavedProvider,
   ModelMapping,
   CreateProviderInput,
@@ -33,6 +42,7 @@ import type {
 } from '../types/provider'
 import type { ProviderPreset } from '../types/providerPreset'
 import type { RuntimeSelection } from '../types/runtime'
+import type { ModelInfo } from '../types/settings'
 
 type ProviderStore = {
   providers: SavedProvider[]
@@ -40,12 +50,25 @@ type ProviderStore = {
   activeId: string | null
   /** The built-in DeepSeek account's saved alias mapping (defaults until loaded). */
   deepSeekAccountModels: ModelMapping
+  /** Per-official-provider account model catalogs, independent of which provider is active. */
+  officialCatalogs: Partial<Record<string, ModelInfo[]>>
+  /** Local Antigravity ACP runtime status discovered by the server. */
+  antigravity: AntigravityStatus | undefined
+  /** Whether a live Antigravity ACP model discovery request is currently in flight. */
+  antigravityDiscovering: boolean
+  /** User toggle to show/hide Antigravity in the new-session engine switcher. */
+  antigravityEnabled: boolean
   hasLoadedProviders: boolean
   presets: ProviderPreset[]
   isLoading: boolean
   error: string | null
 
   fetchProviders: () => Promise<void>
+  setOfficialCatalog: (providerId: string, models: ModelInfo[]) => void
+  fetchOfficialCatalog: (providerId: string, options?: { forceRefresh?: boolean }) => Promise<ModelInfo[]>
+  clearOfficialCatalog: (providerId: string) => void
+  discoverAntigravity: () => Promise<AntigravityStatus | undefined>
+  setAntigravityEnabled: (enabled: boolean) => void
   createProvider: (input: CreateProviderInput) => Promise<SavedProvider>
   updateProvider: (id: string, input: UpdateProviderInput) => Promise<SavedProvider>
   deleteProvider: (id: string) => Promise<void>
@@ -179,11 +202,55 @@ function refreshSessionsForProvider(provider: SavedProvider, activeId: string | 
   }
 }
 
+let inFlightAntigravityDiscovery: Promise<AntigravityStatus | undefined> | null = null
+const inFlightOfficialCatalogs = new Map<string, Promise<ModelInfo[]>>()
+const officialCatalogVersions = new Map<string, number>()
+
+function bumpOfficialCatalogVersion(providerId: string): number {
+  const next = (officialCatalogVersions.get(providerId) ?? 0) + 1
+  officialCatalogVersions.set(providerId, next)
+  return next
+}
+
+function hydrateAntigravityWithCache(status: AntigravityStatus | undefined): AntigravityStatus | undefined {
+  if (!status) return undefined
+  if (status.status === 'ready' && status.models.length > 0) {
+    writeAntigravityCachedCatalog({
+      models: status.models,
+      currentModelId: status.currentModelId,
+      currentEffortLevel: status.currentEffortLevel,
+      version: status.version,
+    })
+    return status
+  }
+  if (status.status === 'not_installed' || status.status === 'login_required') {
+    clearAntigravityCachedCatalog()
+    return status
+  }
+  if (status.status === 'unchecked' && status.models.length === 0) {
+    const cached = readAntigravityCachedCatalog()
+    if (cached) {
+      return {
+        ...status,
+        models: cached.models,
+        ...(cached.currentModelId && !status.currentModelId ? { currentModelId: cached.currentModelId } : {}),
+        ...(cached.currentEffortLevel && !status.currentEffortLevel ? { currentEffortLevel: cached.currentEffortLevel } : {}),
+        ...(cached.version && !status.version ? { version: cached.version } : {}),
+      }
+    }
+  }
+  return status
+}
+
 export const useProviderStore = create<ProviderStore>((set, get) => ({
   providers: [],
   providerOrder: [...BUILT_IN_PROVIDER_IDS],
   activeId: null,
   deepSeekAccountModels: DEEPSEEK_ACCOUNT_MODEL_MAPPING,
+  officialCatalogs: {},
+  antigravity: undefined,
+  antigravityDiscovering: false,
+  antigravityEnabled: readAntigravityEnabled(),
   hasLoadedProviders: false,
   presets: BUNDLED_PROVIDER_PRESETS,
   isLoading: false,
@@ -193,17 +260,32 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
     set({ isLoading: true, error: null })
     try {
       const firstLoad = !get().hasLoadedProviders
-      const { providers, activeId, providerOrder, deepSeekAccountModels } = await providersApi.list()
+      const previousAntigravity = get().antigravity
+      const { providers, activeId, providerOrder, deepSeekAccountModels, antigravity } = await providersApi.list()
+      const hydratedAntigravity = hydrateAntigravityWithCache(antigravity)
+      const shouldUpdateAntigravity = get().antigravity === previousAntigravity && hydratedAntigravity !== undefined
       set({
         providers,
         providerOrder: normalizeProviderOrder(providerOrder, providers),
         activeId,
         ...(deepSeekAccountModels && { deepSeekAccountModels }),
+        // A list request started before discovery must not erase its result.
+        ...(shouldUpdateAntigravity ? { antigravity: hydratedAntigravity } : {}),
         hasLoadedProviders: true,
         isLoading: false,
       })
       if (firstLoad) {
         for (const provider of providers) refreshSessionsForProvider(provider, activeId, true)
+      }
+      if (
+        shouldUpdateAntigravity &&
+        hydratedAntigravity?.status === 'unchecked' &&
+        get().antigravityEnabled &&
+        typeof providersApi.discoverAntigravity === 'function'
+      ) {
+        // Warm up the live ACP model list in the background on startup so switching
+        // to Antigravity and opening ModelSelector shows all models immediately.
+        void get().discoverAntigravity().catch(() => {})
       }
     } catch (err) {
       set({
@@ -211,6 +293,86 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
         error: err instanceof Error ? err.message : String(err),
       })
     }
+  },
+
+  setOfficialCatalog: (providerId, models) => {
+    if (!models.length) return
+    bumpOfficialCatalogVersion(providerId)
+    set((state) => ({
+      officialCatalogs: {
+        ...state.officialCatalogs,
+        [providerId]: models,
+      },
+    }))
+  },
+
+  clearOfficialCatalog: (providerId) => {
+    bumpOfficialCatalogVersion(providerId)
+    inFlightOfficialCatalogs.delete(providerId)
+    set((state) => {
+      if (!(providerId in state.officialCatalogs)) return state
+      const { [providerId]: _removed, ...rest } = state.officialCatalogs
+      return { officialCatalogs: rest }
+    })
+  },
+
+  fetchOfficialCatalog: async (providerId, options) => {
+    if (!options?.forceRefresh) {
+      const existing = inFlightOfficialCatalogs.get(providerId)
+      if (existing) return existing
+    }
+    const version = officialCatalogVersions.get(providerId) ?? 0
+    const promise = (async () => {
+      const { models } = options
+        ? await modelsApi.catalog(providerId, options)
+        : await modelsApi.catalog(providerId)
+      if (models.length > 0 && (officialCatalogVersions.get(providerId) ?? 0) === version) {
+        set((state) => ({
+          officialCatalogs: {
+            ...state.officialCatalogs,
+            [providerId]: models,
+          },
+        }))
+      }
+      return models
+    })()
+    inFlightOfficialCatalogs.set(providerId, promise)
+    const clearInFlight = () => {
+      if (inFlightOfficialCatalogs.get(providerId) === promise) {
+        inFlightOfficialCatalogs.delete(providerId)
+      }
+    }
+    promise.then(clearInFlight, clearInFlight)
+    return promise
+  },
+
+  discoverAntigravity: async () => {
+    if (inFlightAntigravityDiscovery) return inFlightAntigravityDiscovery
+    set({ antigravityDiscovering: true })
+    const promise = (async () => {
+      try {
+        const response = await providersApi.discoverAntigravity()
+        const antigravity = hydrateAntigravityWithCache(response.antigravity)
+        set({ antigravity, antigravityDiscovering: false })
+        return antigravity
+      } catch (error) {
+        set({ antigravityDiscovering: false })
+        throw error
+      }
+    })()
+    inFlightAntigravityDiscovery = promise
+    const clearInFlight = () => {
+      if (inFlightAntigravityDiscovery === promise) {
+        inFlightAntigravityDiscovery = null
+      }
+    }
+    promise.then(clearInFlight, clearInFlight)
+    return promise
+  },
+
+  setAntigravityEnabled: (enabled) => {
+    writeAntigravityEnabled(enabled)
+    set({ antigravityEnabled: enabled })
   },
 
   createProvider: async (input) => {

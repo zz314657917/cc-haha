@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { buildLeanSystemPrompt } from './leanPrompt.js'
+import { CYBER_RISK_INSTRUCTION } from './cyberRiskInstruction.js'
 
 const context = {
   toolNames: ['Read', 'Edit', 'Bash'],
@@ -14,6 +15,11 @@ const context = {
 }
 
 describe('lean system prompt', () => {
+  test('keeps the mandatory security instruction even without optional tools or memory', () => {
+    const prompt = buildLeanSystemPrompt({ ...context, toolNames: [], memory: null })
+    expect(prompt).toContain(CYBER_RISK_INSTRUCTION)
+  })
+
   test('preserves execution context, language, memory and essential behavior', () => {
     const text = buildLeanSystemPrompt(context).join('\n')
     for (const value of [

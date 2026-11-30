@@ -92,3 +92,20 @@ it('drops the upstream promotion rows: star, issues, community group, changelog,
   expect(screen.queryByRole('button', { name: '更新日志' })).not.toBeInTheDocument()
   expect(screen.queryByText('程序员阿江-Relakkes')).not.toBeInTheDocument()
 })
+
+it('shows downloading label and disabled loading state before progress bytes arrive', async () => {
+  useUpdateStore.setState({
+    status: 'downloading',
+    availableVersion: '0.9.0',
+    downloadedBytes: 0,
+    totalBytes: null,
+    progressPercent: 0,
+  })
+  await renderAboutSettings(true)
+
+  expect(screen.getByRole('button', { name: '检查更新' })).toBeDisabled()
+  const actionButton = screen.getByRole('button', { name: '下载中...' })
+  expect(actionButton).toBeDisabled()
+  expect(actionButton).toHaveAttribute('aria-busy', 'true')
+  expect(screen.queryByText(/已下载 0 B/)).not.toBeInTheDocument()
+})

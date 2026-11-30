@@ -55,6 +55,8 @@ function createRuntime(options: {
   env?: NodeJS.ProcessEnv
   now?: () => number
   resolveSystemProxy?: (url: string) => Promise<string>
+  resolveBrowserBridgeUrl?: () => Promise<string | null>
+  modelRelayEnv?: () => Promise<Record<string, string>>
   sleep?: (delayMs: number) => Promise<void>
   proxyBridge?: SystemProxyBridgeLike
   fetch?: typeof fetch
@@ -65,6 +67,8 @@ function createRuntime(options: {
     diagnosticsFile: options.diagnosticsFile,
     env: { CLAUDE_CONFIG_DIR: isolatedConfigDir, ...options.env },
     resolveSystemProxy: options.resolveSystemProxy,
+    resolveBrowserBridgeUrl: options.resolveBrowserBridgeUrl,
+    modelRelayEnv: options.modelRelayEnv,
     deps: {
       ...(options.fetch ? { fetch: options.fetch } : {}),
       appendHostDiagnostic: sidecarMocks.appendHostDiagnostic,
@@ -966,5 +970,45 @@ describe('ElectronServerRuntime', () => {
       expect(logs).toContain('EAI_AGAIN')
       expect(logs).not.toContain('fixture-private-pac')
     } finally { runtime.stopAll() }
+  })
+
+  it('passes fresh browser bridge and model relay credentials only to the server sidecar', async () => {
+    const runtime = createRuntime({
+      env: {
+        CC_HAHA_BROWSER_BRIDGE_URL: 'http://127.0.0.1:9999',
+        CC_HAHA_BROWSER_BRIDGE_TOKEN: 'leaked-parent-env-token',
+        LUOYE_MODEL_RELAY_PORT: '1234',
+        LUOYE_MODEL_RELAY_TOKEN: 'parent-relay-token',
+      },
+      modelRelayEnv: async () => ({ LUOYE_MODEL_RELAY_PORT: '54322', LUOYE_MODEL_RELAY_TOKEN: 'server-relay-token' }),
+      resolveBrowserBridgeUrl: async () => 'http://127.0.0.1:54321',
+    })
+    try {
+      await runtime.startServer()
+      const bridgeToken = runtime.getBrowserBridgeToken()
+      expect(bridgeToken.length).toBeGreaterThanOrEqual(40)
+      expect(bridgeToken).not.toBe(runtime.getLocalAccessToken())
+      expect(bridgeToken).not.toBe(runtime.getPetAccessToken())
+      expect(bridgeToken).not.toBe(runtime.getP2PEndpointToken())
+
+      const serverPlan = sidecarMocks.serverPlans.at(-1)!
+      expect(serverPlan.env.CC_HAHA_BROWSER_BRIDGE_URL).toBe('http://127.0.0.1:54321')
+      expect(serverPlan.env.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBe(bridgeToken)
+      expect(serverPlan.env.LUOYE_MODEL_RELAY_PORT).toBe('54322')
+      expect(serverPlan.env.LUOYE_MODEL_RELAY_TOKEN).toBe('server-relay-token')
+
+      const adapterPlans = sidecarMocks.spawnSidecar.mock.calls
+        .map(call => call[0] as SidecarPlan)
+        .filter(plan => plan.args[0] !== 'server')
+      expect(adapterPlans).toHaveLength(ADAPTER_COUNT)
+      for (const adapterPlan of adapterPlans) {
+        expect(adapterPlan.env.CC_HAHA_BROWSER_BRIDGE_URL).toBeUndefined()
+        expect(adapterPlan.env.CC_HAHA_BROWSER_BRIDGE_TOKEN).toBeUndefined()
+        expect(adapterPlan.env.LUOYE_MODEL_RELAY_PORT).toBeUndefined()
+        expect(adapterPlan.env.LUOYE_MODEL_RELAY_TOKEN).toBeUndefined()
+      }
+    } finally {
+      runtime.stopAll()
+    }
   })
 })
