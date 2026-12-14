@@ -369,7 +369,7 @@ describe('Electron application menu service', () => {
     const template = menuMocks.buildFromTemplate.mock.calls[0]?.[0] as MenuItemConstructorOptions[]
     const hideItem = template
       .flatMap(item => (item.submenu as MenuItemConstructorOptions[] | undefined) ?? [])
-      .find(item => item.label === 'Hide Claude Code Haha')
+      .find(item => item.label === 'Hide 落叶AI')
 
     hideItem?.click?.({} as never, {} as never, {} as never)
     expect(window.setFullScreen).toHaveBeenCalledWith(false)

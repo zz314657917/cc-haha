@@ -110,6 +110,15 @@ describe('mobile dictation lifecycle', () => {
     expect(f.voice.state().phase).toBe('idle')
   })
 
+  test('denied microphone permission names the app to allow in settings', async () => {
+    const f = setup()
+    const gate = f.permission()
+    const starting = f.voice.start()
+    gate.reject({ code: 'permission' })
+    await starting
+    expect(f.voice.state().issue).toEqual({ code: 'permission', message: '请在系统设置中允许落叶AI使用麦克风。' })
+  })
+
   test('cancel releases a microphone which arrives after the permission prompt', async () => {
     const f = setup()
     const gate = f.permission()

@@ -442,7 +442,7 @@ export default function Settings() {
           <ListRow
             title={
               <Text style={{ fontSize: 16, lineHeight: 21, fontWeight: '600', color: colors.ink }}>
-                cc-haha
+                落叶AI
               </Text>
             }
             subtitle={
@@ -468,12 +468,13 @@ export default function Settings() {
           />
           <AndroidUpdateAboutItem onCopied={showToast} onLinkError={setLinkError} />
           <Separator />
-          <LinkRow title="使用指南" onPress={() => void open(aboutLinks.guide)} />
+          <LinkRow title="上游项目与使用指南" onPress={() => void open(aboutLinks.guide)} />
           <Separator />
           <LinkRow title="反馈问题" onPress={() => void open(aboutLinks.issues)} />
           <Separator />
           <LinkRow title="开源许可" onPress={() => void open(aboutLinks.license)} />
         </Group>
+        <Footnote>落叶AI基于 cc-haha 开源项目，是非官方版本。</Footnote>
         <InlineError text={linkError} style={{ marginTop: 8 }} />
       </ScrollView>
       <QuietHoursSheet

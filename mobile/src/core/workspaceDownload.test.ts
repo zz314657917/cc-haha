@@ -93,5 +93,6 @@ test('redirects and oversized responses are never saved', async () => {
 })
 test('export names cannot escape the cache directory', () => {
   expect(exportFileName('../../bad:name.txt')).toBe('bad_name.txt')
-  expect(exportFileName('..')).toBe('cc-haha-file')
+  expect(exportFileName('..')).toBe('落叶AI-file')
+  expect(exportFileName('cc-haha-file')).toBe('cc-haha-file')
 })

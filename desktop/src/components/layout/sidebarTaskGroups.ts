@@ -1,10 +1,11 @@
 import type { SessionListItem } from '../../types/session'
 
 /**
- * 任务视图的分段。`running` 是状态段，其余五段是「最后活动时间」的自然日分桶。
- * 顺序即渲染顺序。
+ * 任务视图的分段。`pinned` 是置顶段，`running` 是状态段，其余五段是「最后活动时间」
+ * 的自然日分桶。顺序即渲染顺序。
  */
 export type SidebarTaskGroupId =
+  | 'pinned'
   | 'running'
   | 'today'
   | 'yesterday'
@@ -68,6 +69,13 @@ export function isWorktreeSession(session: SessionListItem): boolean {
   return !isSameOrChildPath(session.workDir, session.projectRoot)
 }
 
+export function getSessionWorktreeName(session: SessionListItem): string | null {
+  if (!isWorktreeSession(session) || !session.workDir) return null
+  const match = session.workDir.match(/[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/)
+  if (match?.[1]) return match[1]
+  return projectTitle(session.workDir)
+}
+
 /**
  * 任务行第二行显示的所属目录名。与 `groupByProject` 的组标题同一套口径：
  * 用户改过名就用改过的名字，否则取路径末段。
@@ -114,18 +122,29 @@ function resolveTimeGroupId(timestamp: number, now: number): SidebarTaskGroupId 
 }
 
 /**
- * 把会话切成任务视图的分段。正在跑的会话只出现在 `running` 段，不再按时间
- * 重复一次。空段不产出，调用方可以直接 map。
+ * 把会话切成任务视图的分段。置顶会话只出现在顶部的 `pinned` 段（保持置顶顺序），
+ * 其余正在跑的会话只出现在 `running` 段，不再按时间重复一次。空段不产出，调用方可以直接 map。
  */
 export function buildSidebarTaskGroups(
   sessions: SessionListItem[],
   runningSessionIds: ReadonlySet<string>,
   now: number,
+  pinnedSessionIds: readonly string[] = [],
 ): SidebarTaskGroup[] {
+  const pinnedOrder = new Map<string, number>()
+  for (const id of pinnedSessionIds) {
+    if (!pinnedOrder.has(id)) pinnedOrder.set(id, pinnedOrder.size)
+  }
+
+  const pinned: SessionListItem[] = []
   const running: SessionListItem[] = []
   const buckets = new Map<SidebarTaskGroupId, SessionListItem[]>()
 
   for (const session of sessions) {
+    if (pinnedOrder.has(session.id)) {
+      pinned.push(session)
+      continue
+    }
     if (runningSessionIds.has(session.id)) {
       running.push(session)
       continue
@@ -140,6 +159,12 @@ export function buildSidebarTaskGroups(
     getSessionModifiedTime(b) - getSessionModifiedTime(a)
 
   const groups: SidebarTaskGroup[] = []
+  if (pinned.length > 0) {
+    groups.push({
+      id: 'pinned',
+      sessions: [...pinned].sort((a, b) => (pinnedOrder.get(a.id) ?? 0) - (pinnedOrder.get(b.id) ?? 0)),
+    })
+  }
   if (running.length > 0) {
     groups.push({ id: 'running', sessions: [...running].sort(newestFirst) })
   }

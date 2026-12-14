@@ -22,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Path, Rect } from 'react-native-svg'
 import { router } from 'expo-router'
 import { Text } from './Text'
+import { Logo } from './Logo'
 import { KeyboardViewport } from './KeyboardViewport'
 import { Icon, type IconName } from './icons'
 import { useTheme, type Colors } from './theme'
@@ -2242,12 +2243,6 @@ export function Loading() {
   return <ActivityIndicator style={{ padding: 30 }} color={colors.ink3} />
 }
 
-/** cc-haha 标识（陶土底 + 舷窗环），全应用唯一的品牌色出现处。 */
 export function BrandMark({ size = 22 }: { size?: number }) {
-  const colors = useColors()
-  return (
-    <View style={{ width: size, height: size, borderRadius: size * 0.27, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: size * 0.46, height: size * 0.46, borderRadius: size, boxShadow: `inset 0 0 0 ${Math.max(2, size * 0.09)}px ${colors.brandSoft}` }} />
-    </View>
-  )
+  return <Logo size={size} label="" />
 }

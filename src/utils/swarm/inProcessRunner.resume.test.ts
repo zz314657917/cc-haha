@@ -36,6 +36,7 @@ const savedEnv = {
   configDir: process.env.CLAUDE_CONFIG_DIR,
   persistence: process.env.TEST_ENABLE_SESSION_PERSISTENCE,
   userType: process.env.USER_TYPE,
+  teamReviewRequired: process.env.CC_HAHA_TEAM_REVIEW_REQUIRED,
 }
 let configDir: string
 
@@ -70,6 +71,8 @@ beforeEach(async () => {
   process.env.CLAUDE_CONFIG_DIR = configDir
   process.env.TEST_ENABLE_SESSION_PERSISTENCE = '1'
   process.env.USER_TYPE = 'external'
+  // Exercise legacy direct-spawn recovery independently of the host's review policy.
+  delete process.env.CC_HAHA_TEAM_REVIEW_REQUIRED
   resetStateForTests()
   setIsInteractive(false)
   switchSession('9e8d7c6b-5a49-4382-9716-a5b4c3d2e1f0' as SessionId)
@@ -85,6 +88,7 @@ afterEach(async () => {
   restoreEnv('CLAUDE_CONFIG_DIR', savedEnv.configDir)
   restoreEnv('TEST_ENABLE_SESSION_PERSISTENCE', savedEnv.persistence)
   restoreEnv('USER_TYPE', savedEnv.userType)
+  restoreEnv('CC_HAHA_TEAM_REVIEW_REQUIRED', savedEnv.teamReviewRequired)
   await rm(configDir, { recursive: true, force: true })
 })
 

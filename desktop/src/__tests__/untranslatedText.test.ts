@@ -51,7 +51,6 @@ const LANGUAGE_NEUTRAL: Record<string, string[]> = {
   'components/workbench/WorkspaceReviewTab.tsx': ['feature/base', 'HEAD~1'], // example git refs
   'components/workspace/WorkspaceDiffSurface.tsx': ['diff --git'], // the git header, read to screen readers
   'features/pets/PetSettings.tsx': ['px', 'moon-cat'], // unit, example ID
-  'pages/Connectors.tsx': ['MCP', 'CLI'], // transport names
   'pages/MemorySettings.tsx': ['Markdown'], // file format
   'pages/settings/AboutSettings.tsx': [ // product name; the upstream license's verbatim attribution; example proxy
     '落叶AI', 'Based on cc-haha: https://github.com/NanmiCoder/cc-haha', 'http://127.0.0.1:7890',
@@ -158,7 +157,10 @@ function findUntranslatedText(file: string, code: string): Finding[] {
 }
 
 const files = sourceFiles(srcRoot)
-const findings = files.flatMap((file) => findUntranslatedText(path.relative(srcRoot, file), readFileSync(file, 'utf8')))
+const findings = files.flatMap((file) => findUntranslatedText(
+  path.relative(srcRoot, file).split(path.sep).join('/'),
+  readFileSync(file, 'utf8'),
+))
 
 function isExempt(finding: Finding): boolean {
   return [LANGUAGE_NEUTRAL, KNOWN_GAPS].some((exemptions) => exemptions[finding.file]?.includes(finding.text))

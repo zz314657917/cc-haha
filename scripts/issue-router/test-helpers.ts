@@ -19,7 +19,8 @@ export const cli = resolve(import.meta.dir, 'cli.ts')
 
 export function fixture(separate = false) {
   const root = mkdtempSync(join(tmpdir(), 'issue-router-'))
-  const primary = join(root, 'primary 空间\ncheckout')
+  // Windows disallows control characters in filenames; keep spaces and Unicode on every platform.
+  const primary = join(root, process.platform === 'win32' ? 'primary 空间 checkout' : 'primary 空间\ncheckout')
   const home = join(root, 'isolated-home')
   mkdirSync(home)
   const env = {

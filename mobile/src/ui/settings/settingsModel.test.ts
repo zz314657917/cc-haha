@@ -58,7 +58,7 @@ describe('push footnote', () => {
       'MacBook Pro 已配好推送，App 不在前台也能收到。'
     )
     expect(pushFootnote({ status: 'notConfigured' }, 'A')).toContain('APNs / FCM')
-    expect(pushFootnote({ status: 'permissionRequired' }, 'A')).toContain('系统设置')
+    expect(pushFootnote({ status: 'permissionRequired' }, 'A')).toContain('系统还没允许落叶AI发通知')
     expect(pushFootnote({ status: 'unsupported' }, 'A')).toContain('登记不了')
     expect(pushFootnote({ status: 'error', error: 'offline' }, 'A')).toBe('offline')
     expect(pushFootnote({ status: 'error' }, 'A')).toContain('没能登记')

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,6 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { fixture, now, timestamp, createdSince, discovery, cli, session, head, base, mergeSha, provenance } from './test-helpers'
 import { execute } from './router'
 import { resolveLayout } from './git'
+
+// These integration tests repeatedly launch Git subprocesses, which are slower on Windows.
+if (process.platform === 'win32') setDefaultTimeout(30_000)
 
 const fixtures: ReturnType<typeof fixture>[] = []
 function setup(numbers = [1, 2, 3], separate = false) {
@@ -21,7 +24,7 @@ const failure = (fn: () => unknown, message: string) => expect(fn).toThrow(messa
 describe('shared repository identity', () => {
   for (const separate of [false, true]) test(`linked worktrees share the primary database (separate=${separate})`, () => {
     const f = setup([1], separate)
-    const linked = join(f.root, 'linked 空间\nworktree')
+    const linked = join(f.root, process.platform === 'win32' ? 'linked 空间 worktree' : 'linked 空间\nworktree')
     f.git('worktree', 'add', '--detach', linked, 'HEAD')
     expect(resolveLayout(linked)).toEqual(f.layout())
     f.enqueue(1)

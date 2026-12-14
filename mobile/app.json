@@ -8,7 +8,7 @@
         "projectId": "4e75f835-1b64-463c-a196-cc181b4c83ec"
       }
     },
-    "version": "0.1.8",
+    "version": "0.1.11",
     "orientation": "portrait",
     "scheme": "cchaha",
     "userInterfaceStyle": "automatic",
@@ -37,9 +37,10 @@
     },
     "android": {
       "package": "app.cchaha.mobile",
+      "icon": "./assets/luoyeai-mark.png",
       "backgroundColor": "#FFFFFF",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#FFFFFF"
       },
       "permissions": [
@@ -53,6 +54,7 @@
     },
     "plugins": [
       "expo-router",
+      ["./plugins/withAndroidBrand", { "displayName": "落叶AI" }],
       "expo-secure-store",
       [
         "expo-camera",

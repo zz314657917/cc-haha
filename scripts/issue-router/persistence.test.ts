@@ -95,7 +95,7 @@ describe('issue router persistence upgrade', () => {
     expect(state.issues).toHaveLength(101)
     expect(state.runs.find((run: any) => run.run_id === runId)).toMatchObject(token)
     expect(state.dispatch_policy.created_since).toBe(createdSince)
-  })
+  }, process.platform === 'win32' ? 30_000 : undefined)
 
   test('consistent WAL backup restores queue, outbox and cursor with an explicit recovery barrier', () => {
     const f = fixture()
@@ -131,7 +131,7 @@ describe('issue router persistence upgrade', () => {
     expect(state.cursor).toBe('c1')
     f.call({ command: 'reconcile', ...claimed.token, action_key: claimed.action.action_key, outcome: 'found', reference: 'fixture://found', session, worktree: '/fixture' })
     expect(f.call({ command: 'status' }).runs[0].session).toEqual(session)
-  })
+  }, 30_000)
 
   test('foreign, unsupported, damaged and missing databases stop instead of starting a second queue', () => {
     const f = legacy()

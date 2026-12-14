@@ -1,6 +1,9 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { fixture, provenance, head, base, now, session, discovery, mergeSha } from './test-helpers'
+
+// These integration tests repeatedly launch Git subprocesses, which are slower on Windows.
+if (process.platform === 'win32') setDefaultTimeout(30_000)
 
 const fixtures: ReturnType<typeof fixture>[] = []
 afterEach(() => { for (const f of fixtures.splice(0)) f.cleanup() })

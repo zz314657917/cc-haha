@@ -3,6 +3,7 @@ import type { SessionListItem } from '../../types/session'
 import {
   buildSidebarTaskGroups,
   getSessionWorkspaceLabel,
+  getSessionWorktreeName,
   isWorktreeSession,
   type SidebarTaskGroupId,
 } from './sidebarTaskGroups'
@@ -148,6 +149,29 @@ describe('buildSidebarTaskGroups', () => {
 
     expect(groupIds(buildSidebarTaskGroups([skewed], new Set(), now))).toEqual(['today'])
   })
+
+  it('places pinned sessions first in deterministic pin order and does not duplicate running or timed rows', () => {
+    const now = localTime(2026, 8, 23, 12, 0)
+    const sessions = [
+      makeSession({ id: 'pin-newer', modifiedAt: localIso(2026, 8, 23, 11) }),
+      makeSession({ id: 'pin-older', modifiedAt: localIso(2026, 5, 1) }),
+      makeSession({ id: 'running-unpinned', modifiedAt: localIso(2026, 8, 23, 10) }),
+      makeSession({ id: 'today-unpinned', modifiedAt: localIso(2026, 8, 23, 9) }),
+    ]
+
+    // `pin-older` is listed ahead of `pin-newer` in pin order even though `pin-newer` is newer and running.
+    const groups = buildSidebarTaskGroups(
+      sessions,
+      new Set(['pin-newer', 'running-unpinned']),
+      now,
+      ['pin-older', 'missing-id', 'pin-newer', 'pin-older'],
+    )
+
+    expect(groupIds(groups)).toEqual(['pinned', 'running', 'today'])
+    expect(sessionIdsIn(groups, 'pinned')).toEqual(['pin-older', 'pin-newer'])
+    expect(sessionIdsIn(groups, 'running')).toEqual(['running-unpinned'])
+    expect(sessionIdsIn(groups, 'today')).toEqual(['today-unpinned'])
+  })
 })
 
 describe('getSessionWorkspaceLabel', () => {
@@ -230,5 +254,31 @@ describe('isWorktreeSession', () => {
       projectRoot: '/private/var/folders/x/T/proj',
       workDir: '/var/folders/x/T/proj-feature',
     }))).toBe(true)
+  })
+})
+
+describe('getSessionWorktreeName', () => {
+  it('extracts the slug from .claude/worktrees paths', () => {
+    expect(getSessionWorktreeName(makeSession({
+      id: 'a',
+      projectRoot: '/Users/dev/work/alpha',
+      workDir: '/Users/dev/work/alpha/.claude/worktrees/desktop-main-65a5d856',
+    }))).toBe('desktop-main-65a5d856')
+  })
+
+  it('falls back to the folder name for external worktree checkouts', () => {
+    expect(getSessionWorktreeName(makeSession({
+      id: 'a',
+      projectRoot: '/Users/dev/work/alpha',
+      workDir: '/Users/dev/work/alpha-experiment',
+    }))).toBe('alpha-experiment')
+  })
+
+  it('returns null for non-worktree sessions', () => {
+    expect(getSessionWorktreeName(makeSession({
+      id: 'a',
+      projectRoot: '/Users/dev/work/alpha',
+      workDir: '/Users/dev/work/alpha',
+    }))).toBeNull()
   })
 })

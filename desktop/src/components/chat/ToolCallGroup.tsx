@@ -21,6 +21,7 @@ import {
   type ToolErrorSeverity,
 } from './activityGroupModel'
 import { ImageGenerationGroup, type ImageGenerationItem } from './ImageGenerationBlock'
+import { InlineImageGallery } from './InlineImageGallery'
 import { isImageGenerationToolName } from './imageGenerationTools'
 import { BrowserActivityCard } from './BrowserActivityCard'
 import { useAgentRunActivity } from './useAgentRunActivity'
@@ -32,9 +33,15 @@ import { IconButton } from '@/components/ui/IconButton'
 import { Modal } from '@/components/ui/Modal'
 import { useTranslation } from '../../i18n'
 import type { TranslationKey } from '../../i18n'
+import { useScrollEdgeFade } from '@/hooks/useScrollEdgeFade'
 import { SETTINGS_TAB_ID, useTabStore } from '../../stores/tabStore'
+import { useActivityDisplayModeStore } from '@/stores/activityDisplayModeStore'
 import { listPendingPermissions, useChatStore } from '../../stores/chatStore'
 import { useUIStore } from '../../stores/uiStore'
+import { useWorkspaceContentStore } from '../../stores/workspaceContentStore'
+import { getServerBaseUrl } from '../../lib/desktopRuntime'
+import { createAssistantMarkdownImageResolver } from '../../lib/markdownImages'
+import { getSideChatWorkDir, resolveWorkspaceSessionId } from '@/lib/sideChatSessions'
 import type { AgentTaskNotification, BackgroundAgentTask, UIMessage } from '../../types/chat'
 import { AGENT_LIFECYCLE_TYPES } from '../../types/team'
 
@@ -72,12 +79,13 @@ function imageGenerationItems(
   })
 }
 
-function useExpandableCardState() {
-  const [expanded, setExpanded] = useState(false)
+function useExpandableCardState(defaultExpanded = false) {
+  const [pinnedExpanded, setPinnedExpanded] = useState<boolean | null>(null)
+  const expanded = pinnedExpanded ?? defaultExpanded
 
   const toggleExpanded = useCallback(() => {
-    setExpanded((value) => !value)
-  }, [])
+    setPinnedExpanded((value) => !(value ?? defaultExpanded))
+  }, [defaultExpanded])
 
   return { expanded, toggleExpanded }
 }
@@ -462,6 +470,7 @@ function ToolCallGroupContent({
 
   return (
     <ActivityGroup
+      sessionId={sessionId}
       steps={steps}
       resultMap={resultMap}
       childToolCallsByParent={childToolCallsByParent}
@@ -630,7 +639,8 @@ function AgentToolGroup({
   agentTaskStatuses,
   showOpenRun = true,
 }: Props) {
-  const { expanded, toggleExpanded } = useExpandableCardState()
+  const isDetailed = useActivityDisplayModeStore((state) => state.mode === 'detailed')
+  const { expanded, toggleExpanded } = useExpandableCardState(isDetailed)
   const t = useTranslation()
   const statuses = toolCalls.map((toolCall) =>
     getAgentStatus({
@@ -749,7 +759,24 @@ function AgentCallCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const previewScrollFade = useScrollEdgeFade<HTMLDivElement>()
   const t = useTranslation()
+  const workspaceSessionId = sessionId ? resolveWorkspaceSessionId(sessionId) : undefined
+  const workDir = useWorkspaceContentStore((s) => (
+    sessionId
+      ? (s.statusBySession[workspaceSessionId!]?.workDir ?? s.statusBySession[sessionId]?.workDir)
+      : undefined
+  )) ?? (sessionId ? getSideChatWorkDir(sessionId) : undefined)
+  const resolvePreviewImageSrc = useMemo(
+    () => (workspaceSessionId
+      ? createAssistantMarkdownImageResolver({
+          baseUrl: getServerBaseUrl(),
+          sessionId: workspaceSessionId,
+          workDir,
+        })
+      : undefined),
+    [workspaceSessionId, workDir],
+  )
   const input = toolCall.input && typeof toolCall.input === 'object'
     ? toolCall.input as Record<string, unknown>
     : {}
@@ -997,8 +1024,21 @@ function AgentCallCard({
         title={description || t('agentStatus.resultTitle')}
         width={900}
       >
-        <div className="scrollbar-autohide scroll-edge-fade max-h-[70vh] overflow-y-auto">
-          <MarkdownRenderer content={previewText || errorText} />
+        <div
+          ref={previewScrollFade.ref}
+          {...previewScrollFade.fadeProps}
+          className="scrollbar-autohide scroll-edge-fade max-h-[70vh] overflow-y-auto"
+        >
+          <MarkdownRenderer
+            content={previewText || errorText}
+            resolveImageSrc={resolvePreviewImageSrc}
+          />
+          <InlineImageGallery
+            text={previewText || errorText}
+            sessionId={workspaceSessionId}
+            workDir={workDir}
+            deduplicateMarkdownImages={Boolean(resolvePreviewImageSrc)}
+          />
         </div>
       </Modal>
     </div>

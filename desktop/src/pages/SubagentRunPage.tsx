@@ -16,6 +16,7 @@ import { SessionActivityButton } from '../components/activity/SessionActivityBut
 import { SessionActivityPanel, type OpenSubagentPayload } from '../components/activity/SessionActivityPanel'
 import {
   buildSessionActivityModel,
+  hasRunningSessionActivity,
   hasVisibleSessionActivity,
 } from '../components/activity/sessionActivityModel'
 import { taskOwnedByMember } from '../components/agentTeams/agentTeamsModel'
@@ -757,6 +758,7 @@ function AgentSessionView({
     workflowRuns,
   ])
   const hasVisibleActivity = hasVisibleSessionActivity(activityModel)
+  const hasRunningActivity = hasRunningSessionActivity(activityModel)
   const openActivityPanel = useActivityPanelStore((state) => state.open)
   const autoOpenedActivitySessionRef = useRef<string | null>(null)
   useEffect(() => {
@@ -888,7 +890,9 @@ function AgentSessionView({
         )}
         actions={(
           <>
-            {hasVisibleActivity ? <SessionActivityButton sessionId={sessionId} /> : null}
+            {hasVisibleActivity ? (
+              <SessionActivityButton sessionId={sessionId} hasRunningActivity={hasRunningActivity} />
+            ) : null}
             <IconButton
               icon={<RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />}
               label={refreshLabel}
@@ -927,6 +931,7 @@ function AgentSessionView({
             mobileLayout={isMobileLayout}
             onOpenAgentRun={handleOpenSubagent}
             resolveAgentActivityTarget={resolveAgentActivityTarget}
+            renderUserPromptsAsMarkdown
           />
         </div>
       ) : null}
@@ -1038,14 +1043,37 @@ function buildSubagentConversationMessages(data: SubagentRunResponse): UIMessage
     })
   }
 
-  const resultText = (data.result || data.summary)?.trim()
-  if (transcriptMessages.length === 0 && resultText) {
+  const explicitResult = data.result?.trim()
+  const fallbackResultText = (explicitResult || data.summary)?.trim()
+  if (transcriptMessages.length === 0 && fallbackResultText) {
     messages.push({
       id: `subagent-result-message-${data.toolUseId}`,
       type: 'assistant_text',
-      content: resultText,
+      content: fallbackResultText,
       timestamp: baseTimestamp,
     })
+  } else if (explicitResult) {
+    // Antigravity subagents report their full Markdown report via `send_message`
+    // (or `post_message` for Swarm workers) while their trailing assistant text
+    // is often only a brief confirmation. Surface the full report as a readable
+    // assistant Markdown message when it is not already rendered verbatim.
+    const reportedViaMessageTool = transcriptMessages.some((message) => (
+      message.type === 'tool_use' &&
+      (message.toolName === 'send_message' || message.toolName === 'post_message')
+    ))
+    const normalizedResult = normalizedText(explicitResult)
+    const alreadyInAssistantText = transcriptMessages.some((message) => (
+      message.type === 'assistant_text' &&
+      normalizedText(message.content) === normalizedResult
+    ))
+    if (reportedViaMessageTool && !alreadyInAssistantText) {
+      messages.push({
+        id: `subagent-result-message-${data.toolUseId}`,
+        type: 'assistant_text',
+        content: explicitResult,
+        timestamp: baseTimestamp + 1,
+      })
+    }
   }
 
   return messages

@@ -83,7 +83,7 @@ let notice = '', active = true, tree
 function render() {
   do {
     dirty = false; cursor = 0
-    tree = Scanner({ active, firstRun: false, notice,
+    tree = Scanner({ active, firstRun: true, notice,
       onNotice: value => { notice = value }, onClose() {}, onPaste() {}, onManual() {},
       onScanned: value => { received.push(receivedConnection(value)) },
     })
@@ -107,6 +107,7 @@ const lan = 'http://127.0.0.1:3457/?h5Token=fixture-only-1753'
 const remote = 'https://fixture.example/remote#pair=fixture-only-1753'
 
 render()
+assert.ok(find(n => n.type === 'Text' && n.props.children === '落叶AI'), 'first-run header names the app')
 assert.ok(camera(), 'camera scanning remains available')
 const oldCamera = camera()
 const start = photo().props.onPress

@@ -261,7 +261,7 @@ class DutyService : Service() {
     val test = data.optString("eventType") == "test"
     val builder = NotificationCompat.Builder(this, channel)
       .setSmallIcon(R.drawable.cchaha_duty_icon)
-      .setContentTitle(item.optString("title").ifEmpty { host.hostName })
+      .setContentTitle(if (test) "测试通知 · ${applicationInfo.loadLabel(packageManager)}" else item.optString("title").ifEmpty { host.hostName })
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setSubText(host.hostName)

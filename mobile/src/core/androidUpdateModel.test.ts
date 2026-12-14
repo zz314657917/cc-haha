@@ -196,7 +196,7 @@ describe('androidUpdateModel', () => {
     )
     expect(vm.calloutTone).toBe('error')
     expect(vm.calloutText).toContain('MacBook Pro')
-    expect(vm.calloutText).toContain('排除在代理规则外')
+    expect(vm.calloutText).toContain('未将落叶AI排除在代理规则外')
     expect(vm.actions.map((a) => a.kind)).toEqual(['checkDesktop', 'checkDirectOnly'])
     expect(vm.showExternalLinks).toBe(true)
   })
