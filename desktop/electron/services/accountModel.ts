@@ -3,7 +3,8 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { AccountVault } from './accountVault'
-import { selectLuoyeAiModels } from '../../src/lib/luoyeAiSetup'
+import { selectLuoyeAiDefaultModels } from '../../src/lib/luoyeAiSetup'
+import { fetchLuoyeCatalog, LuoyeCatalogError } from '../../../src/shared/luoyeCatalog'
 import type { ModelMapping } from '../../src/types/provider'
 import { ACCOUNT_ORIGIN } from './accountLogin'
 
@@ -25,12 +26,21 @@ export class DesktopModelRelay implements AccountModel {
     const path = req.url
     const prefix = `/luoye-account-${active?.userId}/v1/`
     const endpoint = path === `${prefix}messages` ? '/v1/messages' : path === `${prefix}responses` ? '/v1/responses' : null
-    if (!active || !endpoint || req.method !== 'POST' || req.headers.origin !== undefined || req.headers.authorization !== `Bearer ${createHmac('sha256', this.capability).update(`model:luoye-account-${active.userId}:${active.revision}`).digest('base64url')}`) {
+    const catalog = path === `${prefix}model-catalog` && req.method === 'GET'
+    if (!active || (!catalog && (!endpoint || req.method !== 'POST')) || req.headers.origin !== undefined || req.headers.authorization !== `Bearer ${createHmac('sha256', this.capability).update(`model:luoye-account-${active.userId}:${active.revision}`).digest('base64url')}`) {
       res.writeHead(403).end(); return
     }
     const downstream = new AbortController()
     res.once('close', () => downstream.abort())
     const signal = AbortSignal.any([active.abort.signal, downstream.signal])
+    if (catalog) {
+      void this.catalog(active.key, signal).then(({ chat }) => {
+        if (this.active !== active || signal.aborted) { res.writeHead(403).end(); return }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify({ chat_models: chat }))
+      }).catch(error => res.writeHead(error instanceof LuoyeCatalogError ? error.status : 502).end())
+      return
+    }
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${active.key}` }
     if (endpoint === '/v1/messages') {
       headers['anthropic-version'] = '2023-06-01'
@@ -70,6 +80,13 @@ export class DesktopModelRelay implements AccountModel {
       signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${local.token}`, 'Content-Type': 'application/json', 'X-Luoye-Model-Signature': mac }, body })
     if (!response.ok) throw new Error('Model configuration unavailable')
   }
+  private catalog(key: string, abort: AbortSignal) {
+    const signal = AbortSignal.any([abort, AbortSignal.timeout(15_000)])
+    return fetchLuoyeCatalog(endpoint => this.send(`${ACCOUNT_ORIGIN}/v1/${endpoint}`, {
+      method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store', signal,
+      headers: { Accept: 'application/json', Authorization: `Bearer ${key}` },
+    }), key)
+  }
   async install(userId: string, key: string) {
     const revision = ++this.revision
     this.active?.abort.abort(); this.active = undefined
@@ -77,14 +94,8 @@ export class DesktopModelRelay implements AccountModel {
     const abort = this.pending = new AbortController()
     try {
       // Use the permitted group's live catalog, not the preset's example model.
-      const response = await this.send(`${ACCOUNT_ORIGIN}/v1/models`, { method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store',
-        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), headers: { Accept: 'application/json', Authorization: `Bearer ${key}` } })
-      if (!response.ok) { await response.body?.cancel(); throw new Error('Model catalog unavailable') }
-      const catalog = await response.json()
-      const ids: string[] = Array.isArray(catalog?.data) ? catalog.data.flatMap((entry: { id?: unknown } | null) =>
-        typeof entry?.id === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(entry.id) ? [entry.id] : []) : []
-      const selection = selectLuoyeAiModels(ids)
-      const models = selection.claude ?? selection.gpt
+      const { chat } = await this.catalog(key, abort.signal)
+      const models = selectLuoyeAiDefaultModels(chat)
       if (!models || revision !== this.revision) throw new Error('Account model unavailable')
       const record = JSON.stringify({ userId, key })
       this.vault.save(record)

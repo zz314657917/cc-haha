@@ -91,7 +91,7 @@ import { ProviderRequestCompatibilityFields } from '@/components/settings/Provid
 import { compatibilityForm, invalidCompatibilityNumber, parseCompatibilityForm, parseAnthropicBudgetForm, pickOutputBudget, readCompatibilityEditorJson, writeCompatibilityJson, type RequestCompatibilityForm } from '../../lib/providerRequestCompatibility'
 import { ProviderImageGenerationFields, type ImageGenerationFormValue } from '../../components/settings/ProviderImageGenerationFields'
 import { ProviderBalanceBadge } from '../../components/settings/ProviderBalanceBadge'
-import { isLuoyeAiProvider, luoyeAiFamily, LUOYEAI_ENDPOINTS, type LuoyeAiScope } from '../../lib/luoyeAiSetup'
+import { isLuoyeAiProvider, luoyeAiFamily, LUOYEAI_ENDPOINTS, LUOYEAI_PRESET, type LuoyeAiScope } from '../../lib/luoyeAiSetup'
 import { LuoyeNodeHealth } from './LuoyeNodeHealth'
 import { LuoyeAiKeyDialog } from '@/components/layout/LuoyeAiSetupDialog'
 import { Card } from '@/components/ui/Card'
@@ -467,6 +467,17 @@ export function ProviderSettings({ browserMode = false }: { browserMode?: boolea
   )
 
   const tab = selectedTab ?? (hasLoadedProviders ? initialProviderTab(activeId) : 'api')
+  // Only suggest the other family for legacy/split four-slot cards. New shared
+  // defaults fill all five slots, even if the preferred main model is Claude.
+  const luoyeScopes = new Set(providers.map(provider => {
+    const family = luoyeAiFamily(provider)
+    return family && provider.models.fable ? 'shared' : family
+  }).filter(Boolean))
+  const setupScope = luoyeScopes.size === 0 ? 'shared'
+    : luoyeScopes.size !== 1 || luoyeScopes.has('shared') ? null
+    : luoyeScopes.has('gpt') ? 'claude' : 'gpt'
+  const setupName = setupScope === 'shared' ? LUOYEAI_PRESET.name
+    : t(setupScope === 'gpt' ? 'luoyeAi.providerNameGpt' : 'luoyeAi.providerNameClaude')
   const otherTab: ProviderListTab = tab === 'api' ? 'official' : 'api'
   const defaultTab = hasLoadedProviders ? providerTabOf(activeId) : null
   // With no query every entry matches, so the counts are the tab sizes.
@@ -684,18 +695,13 @@ export function ProviderSettings({ browserMode = false }: { browserMode?: boolea
         />
       )}
 
-      {!browserMode && hasLoadedProviders && !providerLoadError && !searching && tab === 'api' && (
-        <div className="mt-4 flex flex-col gap-2">
-          {(['gpt', 'claude'] as const).filter(family => !providers.some(p => luoyeAiFamily(p) === family)).map(family => {
-            const name = t(family === 'gpt' ? 'luoyeAi.providerNameGpt' : 'luoyeAi.providerNameClaude')
-            return <Card key={family} as="section" aria-label={name} className="flex items-center justify-between gap-3">
-              <span className="text-[13px] font-medium text-[var(--color-text-primary)]">{name}</span>
-              <Button variant="secondary" size="sm" onClick={() => setKeyDialog({ initialScope: providers.some(p => luoyeAiFamily(p)) ? family : 'shared' })}>
-                {t('luoyeAi.configure')}
-              </Button>
-            </Card>
-          })}
-        </div>
+      {!browserMode && hasLoadedProviders && !providerLoadError && !searching && tab === 'api' && setupScope && (
+        <Card as="section" aria-label={setupName} className="mt-4 flex items-center justify-between gap-3">
+          <span className="text-[13px] font-medium text-[var(--color-text-primary)]">{setupName}</span>
+          <Button variant="secondary" size="sm" onClick={() => setKeyDialog({ initialScope: setupScope })}>
+            {t('luoyeAi.configure')}
+          </Button>
+        </Card>
       )}
 
       {!browserMode && !searching && tab === 'official' && <OfficialUsageToolbar />}

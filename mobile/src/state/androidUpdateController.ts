@@ -5,6 +5,7 @@ import type {
 } from '../../modules/cchaha-updater'
 import { connectionHeaders, hostOrigin } from '../core/connection'
 import {
+  androidReleaseUrls,
   classifyUpdateError,
   extractErrorCode,
   isNewerVersion,
@@ -1193,6 +1194,19 @@ export class AndroidUpdateController {
       })
     }
 
+    const applyDesktopResponse = async (res: DesktopLatestResponse) => {
+      if (!res.available) return applyManifest(null, 'desktop')
+      const manifest = parseAndroidReleaseManifest(res.manifest)
+      if (!manifest) {
+        throw Object.assign(new Error('Invalid desktop manifest'), { code: 'INVALID_MANIFEST' })
+      }
+      // Older desktops can return a valid manifest from the upstream repository.
+      if (res.releaseUrl !== androidReleaseUrls(manifest.tag, manifest.asset).releaseUrl) {
+        throw Object.assign(new Error('Incompatible desktop update source'), { code: 'RELAY_UNSUPPORTED' })
+      }
+      return applyManifest(manifest, 'desktop', res.cachedSizeBytes ?? null)
+    }
+
     // Explicit desktop check path.
     if (input.preferDesktop) {
       if (!conn) {
@@ -1200,17 +1214,7 @@ export class AndroidUpdateController {
         return
       }
       try {
-        const res = await conn.fetchLatest(this.checkIsManual)
-        if (!res.available) {
-          await applyManifest(null, 'desktop')
-          return
-        }
-        const manifest = parseAndroidReleaseManifest(res.manifest)
-        if (!manifest) {
-          if (this.checkIsManual) this.setError('checksum_mismatch', 'desktop', 'check', false)
-          return
-        }
-        await applyManifest(manifest, 'desktop', res.cachedSizeBytes ?? null)
+        await applyDesktopResponse(await conn.fetchLatest(this.checkIsManual))
         return
       } catch (error) {
         if (isOlderDesktopRelayError(error)) {
@@ -1266,16 +1270,8 @@ export class AndroidUpdateController {
           this.patch({ checkingVia: 'desktop' })
         }
         try {
-          const res = await conn.fetchLatest(this.checkIsManual)
-          if (!res.available) {
-            await applyManifest(null, 'desktop')
-            return
-          }
-          const manifest = parseAndroidReleaseManifest(res.manifest)
-          if (manifest) {
-            await applyManifest(manifest, 'desktop', res.cachedSizeBytes ?? null)
-            return
-          }
+          await applyDesktopResponse(await conn.fetchLatest(this.checkIsManual))
+          return
         } catch (relayError) {
           if (isOlderDesktopRelayError(relayError)) {
             this.unsupportedRelayUntil.set(conn.host.id, this.now() + UNSUPPORTED_RELAY_TTL_MS)

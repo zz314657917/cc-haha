@@ -18,6 +18,7 @@ describe('desktop main-process model transport', () => {
     const address = sidecar.address(); if (!address || typeof address === 'string') throw new Error('fixture unavailable')
     let stored: string | null = null
     const upstream = vi.fn(async (url: string, init: RequestInit) => {
+      if (url === 'https://ai.3zapi.com/v1/model-catalog') return new Response(null, { status: 404 })
       if (url === 'https://ai.3zapi.com/v1/models') {
         expect(init).toMatchObject({ method: 'GET', redirect: 'error', credentials: 'omit' })
         return Response.json({ data: [{ id: 'gpt-test-model' }] })
@@ -35,6 +36,12 @@ describe('desktop main-process model transport', () => {
       const port = env.LUOYE_MODEL_RELAY_PORT
       const send = (id: string, path: string, origin?: string, token = 'missing') => fetch(`http://127.0.0.1:${port}/luoye-account-${id}/v1/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...(origin && { Origin: origin }) }, body: JSON.stringify({ model: 'fixture-model' }) })
       const proof = createHmac('sha256', secret).update(`model:luoye-account-42:${controls[0]?.revision}`).digest('base64url')
+      const catalog = (token: string, origin?: string) => fetch(`http://127.0.0.1:${port}/luoye-account-42/v1/model-catalog`, {
+        headers: { Authorization: `Bearer ${token}`, ...(origin && { Origin: origin }) },
+      })
+      expect((await catalog('missing')).status).toBe(403)
+      expect((await catalog(proof, 'https://fixture.invalid')).status).toBe(403)
+      expect(await (await catalog(proof)).json()).toEqual({ chat_models: ['gpt-test-model'] })
       expect((await send('42', 'messages')).status).toBe(403)
       expect((await send('42', 'messages', 'https://fixture.invalid', proof)).status).toBe(403)
       expect((await send('42', 'messages?url=https://fixture.invalid', undefined, proof)).status).toBe(403)
@@ -43,7 +50,8 @@ describe('desktop main-process model transport', () => {
       await relay.install('24', key)
       expect((await send('42', 'messages', undefined, proof)).status).toBe(403)
       expect((await send('24', 'messages', undefined, proof)).status).toBe(403)
-      expect(upstream).toHaveBeenCalledTimes(3) // two catalogs and one inference
+      expect((await catalog(proof)).status).toBe(403)
+      expect(upstream).toHaveBeenCalledTimes(7) // three legacy fallbacks and one inference
       expect(controls.map(c => c.userId)).toEqual(['42', null, '24'])
     } finally { relay.close(); sidecar.close(); sidecar.closeAllConnections() }
   })

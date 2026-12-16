@@ -1,6 +1,6 @@
 import { formatBytes } from './changesView'
 
-export const GITHUB_RELEASES_BASE_URL = 'https://github.com/NanmiCoder/cc-haha/releases'
+export const GITHUB_RELEASES_BASE_URL = 'https://github.com/zz314657917/cc-haha/releases'
 export const GITHUB_RELEASES_LATEST_URL = `${GITHUB_RELEASES_BASE_URL}/latest`
 export const GITHUB_ANDROID_MANIFEST_URL = `${GITHUB_RELEASES_BASE_URL}/latest/download/mobile-release-android.json`
 
@@ -181,6 +181,13 @@ export function parseAndroidReleaseManifest(value: unknown): AndroidReleaseManif
   }
 }
 
+export function androidReleaseUrls(tag: string, asset: string) {
+  return {
+    downloadUrl: `${GITHUB_RELEASES_BASE_URL}/download/${tag}/${asset}`,
+    releaseUrl: `${GITHUB_RELEASES_BASE_URL}/tag/${tag}`,
+  }
+}
+
 export function releaseFromManifest(
   manifest: AndroidReleaseManifest,
   options: { discoveredVia: UpdateSource; sizeBytes?: number | null }
@@ -192,8 +199,7 @@ export function releaseFromManifest(
     sha256: manifest.sha256,
     buildId: manifest.buildId,
     deliveredAt: manifest.deliveredAt,
-    downloadUrl: `${GITHUB_RELEASES_BASE_URL}/download/${manifest.tag}/${manifest.asset}`,
-    releaseUrl: `${GITHUB_RELEASES_BASE_URL}/tag/${manifest.tag}`,
+    ...androidReleaseUrls(manifest.tag, manifest.asset),
     sizeBytes:
       typeof options.sizeBytes === 'number' && Number.isFinite(options.sizeBytes) && options.sizeBytes > 0
         ? options.sizeBytes
@@ -559,7 +565,9 @@ function buildErrorCopyAndActions(snapshot: AndroidUpdateSnapshot): {
 
     case 'manifest_unavailable':
       return {
-        message: '暂时没有找到可用的安卓安装包，新版本可能正在构建中，请稍后再检查。',
+        message: isCheckPhase
+          ? '当前版本尚未发布安卓更新清单。可打开落叶AI版本页查看安装包，或稍后再检查。'
+          : '暂时没有找到可用的安卓安装包，请稍后再检查。',
         actions: [
           { kind: 'check', label: '重新检查', look: 'primary' },
           { kind: 'openBrowser', label: '打开版本页', look: 'secondary' },
@@ -578,9 +586,10 @@ function buildErrorCopyAndActions(snapshot: AndroidUpdateSnapshot): {
 }
 
 export function buildAndroidUpdateViewModel(snapshot: AndroidUpdateSnapshot): AndroidUpdateViewModel {
-  const release = snapshot.release
+  const manifestMissing = snapshot.status === 'error' && snapshot.errorKind === 'manifest_unavailable'
+  const release = manifestMissing ? null : snapshot.release
   const version = release?.version ?? ''
-  const sizeBytes = snapshot.totalBytes ?? release?.sizeBytes ?? null
+  const sizeBytes = manifestMissing ? null : snapshot.totalBytes ?? release?.sizeBytes ?? null
   const sizeBadge = sizeBytes ? formatBytes(sizeBytes) : null
   const hostLabel = displayHostName(snapshot.hostName)
   const canRelay = snapshot.desktopOnline && snapshot.desktopRelaySupported

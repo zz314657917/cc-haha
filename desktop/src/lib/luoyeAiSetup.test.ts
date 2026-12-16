@@ -6,6 +6,7 @@ import {
   buildLuoyeAiProviderInputs,
   needsLuoyeAiSetup,
   probeLuoyeAi,
+  selectLuoyeAiDefaultModels,
   selectLuoyeAiModels,
 } from './luoyeAiSetup'
 import type { ProviderModelsInput, ProviderModelsResult, SavedProvider } from '../types/provider'
@@ -17,10 +18,10 @@ const ok = (ids: string[]): ProviderModelsResult => ({
 })
 
 describe('luoyeAi preset', () => {
-  it('ships both regional endpoints and routes Claude models to the Messages API', () => {
+  it('ships both regional endpoints and routes Claude and Gemini to the Messages API', () => {
     expect(LUOYEAI_ENDPOINTS).toEqual({ hk: 'https://cn-api.3zapi.com/v1', us: 'https://ai.3zapi.com/v1' })
     expect(LUOYEAI_PRESET.apiFormat).toBe('openai_responses')
-    expect(LUOYEAI_PRESET.modelApiFormats).toEqual([{ prefixes: ['claude-'], apiFormat: 'anthropic' }])
+    expect(LUOYEAI_PRESET.modelApiFormats).toEqual([{ prefixes: ['claude-', 'gemini-'], apiFormat: 'anthropic' }])
   })
 })
 
@@ -62,6 +63,30 @@ describe('selectLuoyeAiModels', () => {
   })
 })
 
+describe('selectLuoyeAiDefaultModels', () => {
+  it('prefers Claude and matches preferred IDs independently of the 1m marker', () => {
+    expect(selectLuoyeAiDefaultModels([
+      'gpt-6.1-sol', 'claude-opus-4-7', 'claude-opus-5-5[1m]', 'claude-fable-5.2',
+      'claude-sonnet-5-5', 'claude-haiku-5-5', 'gemini-3-pro', 'deepseek-chat',
+    ])).toEqual({
+      main: 'claude-opus-5-5[1m]', opus: 'claude-opus-5-5[1m]', fable: 'claude-fable-5.2',
+      sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5',
+    })
+  })
+
+  it.each([
+    { ids: ['deepseek-chat', 'gemini-3-pro', 'gpt-5[1m]'], main: 'gpt-5[1m]' },
+    { ids: ['deepseek-chat', 'gemini-3-pro[1m]', 'gpt-image-2'], main: 'gemini-3-pro[1m]' },
+    { ids: ['gemini-3-pro-image-preview', 'deepseek-v4-pro'], main: 'deepseek-v4-pro' },
+  ])('fills all five slots with the available chat model $main', ({ ids, main }) => {
+    expect(selectLuoyeAiDefaultModels(ids)).toEqual({ main, opus: main, sonnet: main, haiku: main, fable: main })
+  })
+
+  it('does not promote media or embedding IDs to chat defaults', () => {
+    expect(selectLuoyeAiDefaultModels(['gemini-3-image', 'gemini-embedding-001', 'gpt-image-2', 'gpt-audio', 'unknown'])).toBeNull()
+  })
+})
+
 describe('probeLuoyeAi', () => {
   it('auto mode keeps whichever node answers first', async () => {
     const fetchModels = vi.fn(async (input: ProviderModelsInput) => {
@@ -100,24 +125,29 @@ describe('probeLuoyeAi', () => {
 })
 
 describe('buildLuoyeAiProviderInputs', () => {
-  it('creates one Claude and one GPT provider sharing the key, node and image model', () => {
+  it('creates one shared provider with one key, five default slots and the image model', () => {
     const inputs = buildLuoyeAiProviderInputs('fake-key', {
       region: 'us',
       baseUrl: LUOYEAI_ENDPOINTS.us,
       modelIds: ['claude-opus-5-5', 'gpt-6-sol', 'gpt-image-2.6-sunburst'],
     }, { claude: 'C', gpt: 'G' })
-    expect(inputs).toHaveLength(2)
-    for (const input of inputs) {
-      expect(input).toMatchObject({
-        presetId: 'luoyeai',
-        apiKey: 'fake-key',
-        baseUrl: LUOYEAI_ENDPOINTS.us,
-        apiFormat: 'openai_responses',
-        authStrategy: 'auth_token',
-        imageGeneration: { model: 'gpt-image-2.6-sunburst', protocol: 'openai_images' },
-      })
-    }
-    expect(inputs.map((input) => [input.name, input.models.main])).toEqual([['C', 'claude-opus-5-5'], ['G', 'gpt-6-sol']])
+    const main = 'claude-opus-5-5'
+    expect(inputs).toEqual([{
+      name: '落叶AI',
+      presetId: 'luoyeai',
+      apiKey: 'fake-key',
+      baseUrl: LUOYEAI_ENDPOINTS.us,
+      apiFormat: 'openai_responses',
+      authStrategy: 'auth_token',
+      models: { main, fable: main, opus: main, haiku: main, sonnet: main },
+      imageGeneration: { model: 'gpt-image-2.6-sunburst', protocol: 'openai_images' },
+    }])
+  })
+
+  it('does not fall back to another family when a specific family was requested', () => {
+    expect(() => buildLuoyeAiProviderInputs('fake-key', {
+      region: 'hk', baseUrl: LUOYEAI_ENDPOINTS.hk, modelIds: ['gemini-3-pro', 'gpt-5'],
+    }, { claude: 'C', gpt: 'G' }, 'claude')).toThrow(LuoyeAiSetupError)
   })
 
   it('omits image generation when the key has no image model', () => {

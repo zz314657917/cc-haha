@@ -88,8 +88,8 @@ describe('androidUpdateStorage & support gate', () => {
         asset: 'cc-haha-mobile-0.1.7-abc.apk',
         sha256: sha,
         sizeBytes: 70_000_000,
-        releaseUrl: 'https://github.com/NanmiCoder/cc-haha/releases/tag/v0.8.1',
-        downloadUrl: 'https://github.com/NanmiCoder/cc-haha/releases/download/v0.8.1/cc-haha-mobile-0.1.7-abc.apk',
+        releaseUrl: 'https://github.com/zz314657917/cc-haha/releases/tag/v0.8.1',
+        downloadUrl: 'https://github.com/zz314657917/cc-haha/releases/download/v0.8.1/cc-haha-mobile-0.1.7-abc.apk',
         verifiedAt: 1_700_000_005_000,
       },
       pendingInstall: {
@@ -115,5 +115,34 @@ describe('androidUpdateStorage & support gate', () => {
     expect(partialCorrupt.dismissedVersion).toBeNull()
     expect(partialCorrupt.downloaded).toBeNull()
     expect(partialCorrupt.pendingInstall).toEqual({ version: '0.1.7', sha256: sha, requestedAt: 5000 })
+  })
+
+  test('drops cached downloads and partials from upstream or unrelated release URLs', () => {
+    const sha = 'a'.repeat(64)
+    const parsed = parseAndroidUpdateRecord(JSON.stringify({
+      version: 1,
+      lastCheckedAt: 1234,
+      dismissedVersion: '0.1.8',
+      downloaded: {
+        version: '0.1.7', tag: 'v0.8.1', asset: 'cc-haha-mobile-0.1.7-abc.apk', sha256: sha,
+        sizeBytes: 70_000_000,
+        releaseUrl: 'https://github.com/NanmiCoder/cc-haha/releases/tag/v0.8.1',
+        downloadUrl: 'https://github.com/NanmiCoder/cc-haha/releases/download/v0.8.1/cc-haha-mobile-0.1.7-abc.apk',
+        verifiedAt: 1_700_000_005_000,
+      },
+      partial: {
+        version: '0.1.7', tag: 'v0.8.1', asset: 'cc-haha-mobile-0.1.7-abc.apk', sha256: sha,
+        downloadedBytes: 4096, totalBytes: 8192,
+        releaseUrl: 'https://github.com/other/repo/releases/tag/v0.8.1',
+        downloadUrl: 'https://github.com/other/repo/releases/download/v0.8.1/cc-haha-mobile-0.1.7-abc.apk',
+        via: 'github',
+      },
+      pendingInstall: { version: '0.1.7', sha256: sha, requestedAt: 5000 },
+    }))
+
+    expect(parsed).toMatchObject({ lastCheckedAt: 1234, dismissedVersion: '0.1.8' })
+    expect(parsed.downloaded).toBeNull()
+    expect(parsed.partial).toBeNull()
+    expect(parsed.pendingInstall).toEqual({ version: '0.1.7', sha256: sha, requestedAt: 5000 })
   })
 })

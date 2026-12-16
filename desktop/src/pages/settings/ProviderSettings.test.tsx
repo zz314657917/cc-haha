@@ -1253,7 +1253,18 @@ describe('provider list tabs and search', () => {
     expect(dialog.getByDisplayValue('Kimi')).toBeInTheDocument()
   })
 
-  it('shows unsaved family entry cards without activation/counts and saves a split key without changing the default', async () => {
+  it('does not prompt for another family after shared setup, even with a renamed card', async () => {
+    const main = 'claude-opus-5-5'
+    const shared = { ...savedProviders[0]!, name: 'My models', presetId: 'luoyeai', baseUrl: 'https://cn-api.3zapi.com/v1',
+      models: { main, opus: main, haiku: main, sonnet: main, fable: main } }
+    vi.mocked(providersApi.list).mockResolvedValue({ providers: [shared], activeId: shared.id })
+    vi.spyOn(providersApi, 'balance').mockResolvedValue({ balance: { ok: false, errorCode: 'network', message: 'offline fixture' } })
+    render(<ProviderSettings />)
+    expect(await screen.findByRole('button', { name: 'Change key' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Configure key' })).not.toBeInTheDocument()
+  })
+
+  it('shows one setup entry without activation/counts and saves split keys without changing the default', async () => {
     // A custom provider may have a built-in display name. It is not the built-in family.
     const custom = { ...savedProviders[0]!, name: '落叶AI · GPT' }
     const records = [custom]
@@ -1268,13 +1279,14 @@ describe('provider list tabs and search', () => {
     const update = vi.spyOn(providersApi, 'update')
     vi.spyOn(providersApi, 'balance').mockResolvedValue({ balance: { ok: false, errorCode: 'network', message: 'offline fixture' } })
     render(<ProviderSettings />)
-    const placeholder = within(await screen.findByRole('region', { name: '落叶AI · GPT' }))
-    expect(screen.getByRole('region', { name: '落叶AI · Claude' })).toBeVisible()
+    const placeholder = within(await screen.findByRole('region', { name: '落叶AI' }))
+    expect(screen.getAllByRole('button', { name: 'Configure key' })).toHaveLength(1)
     expect(screen.getByRole('tab', { name: /API Key/ })).toHaveTextContent(/API Key\s*1/)
     expect(placeholder.queryByRole('button', { name: 'Set as default' })).toBeNull()
     expect(create).not.toHaveBeenCalled()
     fireEvent.click(placeholder.getByRole('button', { name: 'Configure key' }))
     const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('radio', { name: 'Auto-detect' })).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(dialog.getByRole('radio', { name: 'GPT' }))
     fireEvent.change(dialog.getByLabelText('API Key'), { target: { value: 'fake-gpt-key' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))

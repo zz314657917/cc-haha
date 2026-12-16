@@ -228,7 +228,7 @@ describe('AndroidUpdateController', () => {
         credential: 'lan-token',
         fetchLatest: async (): Promise<DesktopLatestResponse> => {
           desktopHits++
-          return { supported: true, available: true, manifest, cachedSizeBytes: 64_000_000 }
+          return { supported: true, available: true, manifest, releaseUrl: `https://github.com/zz314657917/cc-haha/releases/tag/${manifest.tag}`, cachedSizeBytes: 64_000_000 }
         },
       },
     })
@@ -255,6 +255,68 @@ describe('AndroidUpdateController', () => {
       headers: { Authorization: 'Bearer lan-token' },
     })
     expect(h.controller.getSnapshot().status).toBe('downloaded')
+    h.controller.dispose()
+  })
+
+  test('rejects upstream, missing and wrong-tag desktop sources on explicit and fallback checks', async () => {
+    const manifest = makeManifest('0.1.7', SHA_17)
+    for (const preferDesktop of [true, false]) {
+      for (const releaseUrl of [
+        `https://github.com/NanmiCoder/cc-haha/releases/tag/${manifest.tag}`,
+        undefined,
+        'https://github.com/zz314657917/cc-haha/releases/tag/v0.9.0',
+      ]) {
+        const h = createHarness({ connection: {
+          host: makeHost(), credential: 'lan-token',
+          fetchLatest: async () => ({ supported: true, available: true, manifest, releaseUrl }),
+        } })
+        h.setFetchManifest(async () => { throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' }) })
+        await h.controller.initialize({ scheduleStartupCheck: false })
+        await h.controller.checkForUpdates({ manual: true, preferDesktop })
+        expect(h.controller.getSnapshot()).toMatchObject({
+          status: 'error', release: null, desktopRelaySupported: false,
+          errorKind: preferDesktop ? 'desktop_relay_unsupported' : 'github_unreachable',
+        })
+        expect((await h.store.load()).lastCheckedAt).toBeNull()
+        h.controller.dispose()
+      }
+    }
+  })
+
+  test('missing manifests on either source never report up-to-date', async () => {
+    for (const preferDesktop of [true, false]) {
+      const h = createHarness({ connection: {
+        host: makeHost(), credential: 'lan-token',
+        fetchLatest: async () => ({ supported: true, available: false, reason: 'not_published' }),
+      } })
+      h.setFetchManifest(async () => { throw Object.assign(new Error('404'), { code: 'MANIFEST_NOT_FOUND' }) })
+      await h.controller.initialize({ scheduleStartupCheck: false })
+      await h.controller.checkForUpdates({ manual: true, preferDesktop })
+      expect(h.controller.getSnapshot()).toMatchObject({ status: 'error', errorKind: 'manifest_unavailable' })
+      h.controller.dispose()
+    }
+  })
+
+  test('never resumes a pending install from the old repository', async () => {
+    const h = createHarness({ initialNow: 5001 })
+    const { version, tag, asset, sha256 } = makeManifest('0.1.7', SHA_17)
+    const base = 'https://github.com/NanmiCoder/cc-haha/releases'
+    await h.storage.setItem('cc-haha.android-update', JSON.stringify({
+      version: 1, dismissedVersion: '0.1.8', lastCheckedAt: 100,
+      downloaded: { version, tag, asset, sha256, verifiedAt: 4500,
+        releaseUrl: `${base}/tag/${tag}`, downloadUrl: `${base}/download/${tag}/${asset}` },
+      pendingInstall: { version, sha256, requestedAt: 5000 },
+    }))
+    h.setGetCachedApk(async () => ({
+      ready: true, verified: true, partialBytes: 8192, totalBytes: 8192,
+      sizeBytes: 8192, versionName: version, versionCode: 12,
+    }))
+    await h.controller.initialize({ scheduleStartupCheck: false })
+    expect(h.calls.installApk).toHaveLength(0)
+    expect(h.calls.cleanup).toEqual([null])
+    expect(await h.store.load()).toMatchObject({
+      downloaded: null, pendingInstall: null, dismissedVersion: '0.1.8', lastCheckedAt: 100,
+    })
     h.controller.dispose()
   })
 
@@ -378,7 +440,7 @@ describe('AndroidUpdateController', () => {
       connection: {
         host: makeHost(),
         credential: 'lan-token',
-        fetchLatest: async () => ({ supported: true, available: true, manifest: manifest18, cachedSizeBytes: 65_000_000 }),
+        fetchLatest: async () => ({ supported: true, available: true, manifest: manifest18, releaseUrl: `https://github.com/zz314657917/cc-haha/releases/tag/${manifest18.tag}`, cachedSizeBytes: 65_000_000 }),
       },
     })
     await h.controller.initialize({ scheduleStartupCheck: false })
@@ -494,7 +556,7 @@ describe('AndroidUpdateController', () => {
       connection: {
         host: makeHost(),
         credential: 'lan-token',
-        fetchLatest: async () => ({ supported: true, available: true, manifest, cachedSizeBytes: null }),
+        fetchLatest: async () => ({ supported: true, available: true, manifest, releaseUrl: `https://github.com/zz314657917/cc-haha/releases/tag/${manifest.tag}`, cachedSizeBytes: null }),
         prepareApk: async (sha, start) => {
           prepCalls++
           if (prepCalls === 1) {

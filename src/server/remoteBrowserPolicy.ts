@@ -44,7 +44,8 @@ export function remoteProviderRouteAllowed(parts: string[], method: string): boo
     if (id === 'reorder') return method === 'PUT'
     return !RESERVED_PROVIDER_PATHS.has(id) && ['GET', 'PUT', 'DELETE'].includes(method)
   }
-  return parts.length === 4 && !RESERVED_PROVIDER_PATHS.has(id) && parts[3] === 'activate' && method === 'POST'
+  if (parts.length !== 4 || RESERVED_PROVIDER_PATHS.has(id)) return false
+  return (parts[3] === 'activate' && method === 'POST') || (parts[3] === 'luoye-catalog' && method === 'GET')
 }
 
 export function remoteSettingsRouteAllowed(parts: string[], method: string): boolean {

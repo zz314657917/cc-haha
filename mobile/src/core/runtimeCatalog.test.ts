@@ -60,6 +60,7 @@ function clientFixture(
     missing?: string[]
     failAuth?: string[]
     providers?: Provider[]
+    luoye?: () => { status: number; body?: unknown }
     antigravity?: AntigravityStatus
     discoverAntigravity?: AntigravityStatus
   } = {}
@@ -93,6 +94,15 @@ function clientFixture(
     expect(init.method).toBe('GET')
     // These are the real public-access whitelist and built-in identities, not the mobile fixture server.
     expect(isPublicBusinessPathAllowed(url, init.method)).toBe(true)
+    if (url.pathname.endsWith('/luoye-catalog') && options.luoye) {
+      expect(url.origin).toBe('https://fixture.invalid')
+      expect(init.body).toBeUndefined()
+      const { status, body } = options.luoye()
+      return {
+        ok: status === 200, status, url: input, redirected: false,
+        text: async () => JSON.stringify(body ?? {}),
+      }
+    }
     let body: unknown
     if (url.pathname === '/api/providers')
       body = {
@@ -152,6 +162,64 @@ function clientFixture(
 }
 
 describe('runtime choices use desktop provider identities and capability contracts', () => {
+  test('Luoye fetches only the selected official provider, even when active, and returns real IDs grouped by family', async () => {
+    const baseUrl = 'https://cn-api.3zapi.com/v1'
+    const fixture = clientFixture({
+      providers: [
+        { ...provider('custom-active', 'luoyeai'), baseUrl },
+        { ...provider('luoye-account-42'), baseUrl: 'https://ai.3zapi.com/v1', hasApiKey: false },
+        { ...provider('unrelated'), baseUrl },
+        { ...provider('custom', 'luoyeai'), baseUrl: 'https://ai.3zapi.com/v1/private' },
+        { ...provider('luoye-account-43'), baseUrl: 'https://ai.3zapi.com.example.org/v1' },
+      ],
+      luoye: () => ({ status: 200, body: { models: [
+        { id: 'other', family: 'Other', supported: false },
+        { id: 'ds', family: 'DeepSeek', supported: true },
+        { id: 'gemini-new', family: 'Gemini', supported: true, apiKey: 'ignored' },
+        { id: 'claude-new', family: 'Claude', supported: true },
+        { id: 'gpt-new', family: 'GPT', supported: true },
+        { id: 'gpt-new', family: 'GPT', supported: true },
+        { id: 'bad', family: 'Other', supported: 'yes' }, null,
+      ] } }),
+    })
+    const { client, requests } = fixture
+    const directory = await loadRuntimeDirectory(client, signal())
+    const fetchModels = (id: string) => loadRuntimeModels(client, directory, id, signal())
+    for (const id of ['unrelated', 'custom', 'luoye-account-43'])
+      expect((await fetchModels(id)).map(m => m.id)).toEqual(['deepseek-flash'])
+    expect(requests.some(path => path.endsWith('/luoye-catalog'))).toBe(false)
+    const models = await fetchModels('custom-active')
+    expect(models.map(m => m.id)).toEqual(['gpt-new', 'claude-new', 'gemini-new', 'ds', 'other'])
+    expect(models[4]).toMatchObject({ family: 'Other', supported: false })
+    expect(JSON.stringify(models)).not.toContain('ignored')
+    expect(runtimeModelSelection('custom-active', models[2], undefined)).toMatchObject({
+      providerId: 'custom-active', modelId: 'gemini-new',
+    })
+    await fetchModels('luoye-account-42')
+    expect(requests.slice(-2)).toEqual([
+      '/api/providers/custom-active/luoye-catalog', '/api/providers/luoye-account-42/luoye-catalog',
+    ])
+  })
+
+  test('Luoye refresh does not fall back on empty results, authorization or network failure; only 404 uses slots', async () => {
+    let status = 200
+    const { client, requests } = clientFixture({
+      providers: [{ ...provider('custom-active', 'luoyeai'), baseUrl: 'https://ai.3zapi.com/v1' }],
+      luoye: () => {
+        if (!status) throw new Error('offline')
+        return { status, body: { models: [], message: 'do not display' } }
+      },
+    })
+    const directory = await loadRuntimeDirectory(client, signal())
+    const refresh = () => loadRuntimeModels(client, directory, 'custom-active', signal())
+    expect(await refresh()).toEqual([])
+    for (status of [401, 403]) await expect(refresh()).rejects.toThrow(/登录|授权/)
+    for (status of [0, 502]) await expect(refresh()).rejects.toThrow(/重试/)
+    status = 404
+    expect((await refresh()).map(m => m.id)).toEqual(['deepseek-flash'])
+    expect(requests.filter(path => path.endsWith('/luoye-catalog'))).toHaveLength(6)
+  })
+
   test('settings names resolve the actual official identities and saved providers', () => {
     for (const source of OFFICIAL_RUNTIME_SOURCES)
       expect(runtimeSourceName(source.id, [])).toBe(source.name)

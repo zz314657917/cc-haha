@@ -13,11 +13,12 @@ interface UrlPolicy {
 }
 
 object UpdaterUrlPolicy : UrlPolicy {
+  private const val RELEASES_PATH = "/zz314657917/cc-haha/releases/"
   const val GITHUB_MANIFEST_URL =
-    "https://github.com/NanmiCoder/cc-haha/releases/latest/download/mobile-release-android.json"
+    "https://github.com${RELEASES_PATH}latest/download/mobile-release-android.json"
 
   private val GITHUB_APK_PATH =
-    Regex("^/NanmiCoder/cc-haha/releases/download/v\\d+\\.\\d+\\.\\d+/cc-haha-mobile-[A-Za-z0-9._-]+\\.apk$")
+    Regex("^${RELEASES_PATH}download/v\\d+\\.\\d+\\.\\d+/cc-haha-mobile-[A-Za-z0-9._-]+\\.apk$")
   private val SHA256_PATTERN = Regex("^[a-f0-9]{64}$")
 
   private val EXACT_GITHUB_HOSTS = setOf(
@@ -65,6 +66,9 @@ object UpdaterUrlPolicy : UrlPolicy {
       throw UpdaterException("REDIRECT_BLOCKED", "Blocked non-HTTPS or non-443 redirect")
     }
     val host = url.host.lowercase(Locale.ROOT)
+    if (host == "github.com" && !url.encodedPath.startsWith(RELEASES_PATH)) {
+      throw UpdaterException("REDIRECT_BLOCKED", "Blocked redirect outside the update repository")
+    }
     val allowed = host in EXACT_GITHUB_HOSTS ||
       (host.endsWith(".githubusercontent.com") &&
         host !in BLOCKED_GITHUB_USERCONTENT_HOSTS &&

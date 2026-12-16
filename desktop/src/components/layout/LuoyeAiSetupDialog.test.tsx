@@ -55,7 +55,7 @@ describe('LuoyeAiSetupDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('creates Claude and GPT providers from one key and activates Claude', async () => {
+  it('creates and activates one shared provider from a mixed catalog', async () => {
     const { createProvider, activateProvider, fetchModels } = seedStore()
     render(<LuoyeAiSetupDialog />)
 
@@ -65,11 +65,11 @@ describe('LuoyeAiSetupDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Hong Kong' }))
     await act(async () => { fireEvent.click(start) })
 
-    await waitFor(() => expect(activateProvider).toHaveBeenCalledWith('id-落叶AI · Claude'))
+    await waitFor(() => expect(activateProvider).toHaveBeenCalledExactlyOnceWith('id-落叶AI'))
     expect(fetchModels).toHaveBeenCalledExactlyOnceWith({ baseUrl: 'https://cn-api.3zapi.com/v1', apiKey: 'fake-key' })
-    expect(createProvider).toHaveBeenCalledTimes(2)
-    expect(createProvider.mock.calls.map(([input]) => input.models.main)).toEqual(['claude-opus-5-5', 'gpt-6-sol'])
+    expect(createProvider).toHaveBeenCalledTimes(1)
     expect(createProvider.mock.calls[0]![0]).toMatchObject({
+      name: '落叶AI', presetId: 'luoyeai', models: { main: 'claude-opus-5-5' },
       apiKey: 'fake-key',
       imageGeneration: { model: 'gpt-image-2.6-sunburst' },
     })
@@ -92,40 +92,40 @@ describe('LuoyeAiSetupDialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
-  it('survives the real store list refresh after a partial save and retries only GPT', async () => {
+  it('survives the real store list refresh and retries only activation after a successful save', async () => {
     const records: SavedProvider[] = []
     const list = vi.spyOn(providersApi, 'list').mockImplementation(async () => ({ providers: [...records], activeId: null }))
-    let failGpt = true
     const create = vi.spyOn(providersApi, 'create').mockImplementation(async input => {
-      if (input.models.main.startsWith('gpt-') && failGpt) { failGpt = false; throw new Error('fixture write failure') }
       const provider = { ...input, apiKey: 'masked', id: `created-${records.length}`, apiFormat: input.apiFormat! }
       records.push(provider)
       return { provider }
     })
     const { activateProvider, fetchModels } = seedStore({ createProvider: initialProviderState.createProvider, fetchProviders: initialProviderState.fetchProviders })
+    activateProvider.mockRejectedValueOnce(new Error('fixture activation failure'))
     render(<LuoyeAiSetupDialog />)
     fireEvent.click(screen.getByRole('radio', { name: 'Hong Kong' }))
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'fake-shared-key' } })
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Saved: 落叶AI · Claude')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved: 落叶AI')
     expect(list).toHaveBeenCalled()
     expect(useProviderStore.getState().providers).toHaveLength(1)
-    expect(activateProvider).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('API Key')).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(fetchModels).toHaveBeenCalledTimes(1)
-    expect(create.mock.calls.map(([p]) => p.name)).toEqual(['落叶AI · Claude', '落叶AI · GPT', '落叶AI · GPT'])
-    expect(records).toHaveLength(2)
-    expect(activateProvider).toHaveBeenCalledExactlyOnceWith('created-0')
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(records).toHaveLength(1)
+    expect(activateProvider.mock.calls).toEqual([['created-0'], ['created-0']])
   })
 
-  it.each(['full', 'masked', 'ambiguous', 'preexisting', 'wrong-node', 'wrong-key'] as const)(
+  it.each(['full', 'masked', 'ambiguous', 'preexisting', 'wrong-node', 'wrong-key', 'account'] as const)(
     'reconciles a lost create response without adopting unrelated records (%s)', async scenario => {
       const records: SavedProvider[] = []
       vi.spyOn(providersApi, 'list').mockImplementation(async () => ({ providers: [...records], activeId: null }))
       const create = vi.spyOn(providersApi, 'create').mockImplementation(async input => {
         const committed: SavedProvider = { ...input, id: 'committed', apiFormat: input.apiFormat! }
         records.push(scenario === 'wrong-node' ? { ...committed, baseUrl: LUOYEAI_ENDPOINTS.us }
+          : scenario === 'account' ? { ...committed, id: 'luoye-account-42', apiKey: '***' }
           : scenario === 'masked' ? { ...committed, apiKey: '***' }
           : scenario === 'wrong-key' ? { ...committed, apiKey: 'different-fixture-key' } : committed)
         if (scenario === 'ambiguous') records.push({ ...committed, id: 'duplicate' })
@@ -180,11 +180,36 @@ describe('LuoyeAiSetupDialog', () => {
     const close = vi.fn()
     render(<LuoyeAiKeyDialog initialScope="gpt" target={target} onClose={close} />)
     expect(screen.getByLabelText('API Key')).toHaveValue('')
-    fireEvent.click(screen.getByRole('radio', { name: 'All available families' }))
+    expect(screen.queryByRole('radiogroup', { name: 'Use this key for' })).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'fake-incompatible-key' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('does not list the chat models')
     expect(createProvider).not.toHaveBeenCalled()
+    expect(updateProvider).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'fake-new-key' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(close).toHaveBeenCalled())
+    expect(updateProvider).toHaveBeenCalledExactlyOnceWith(target.id, { apiKey: 'fake-new-key' })
+    expect(createProvider).not.toHaveBeenCalled()
+    expect(activateProvider).not.toHaveBeenCalled()
+  })
+
+  it('checks every shared slot across 1m markers without replacing the mapping or creating another record', async () => {
+    const main = 'gemini-3-pro[1m]'
+    const target: SavedProvider = {
+      id: 'shared', name: '落叶AI', presetId: 'luoyeai', baseUrl: LUOYEAI_ENDPOINTS.us,
+      apiKey: '***', apiFormat: 'openai_responses', models: { main, sonnet: main, haiku: main, opus: main, fable: 'deepseek-chat' },
+    }
+    const updateProvider = vi.fn(async () => target)
+    const { createProvider, activateProvider, fetchModels } = seedStore({ providers: [target], updateProvider })
+    const models = [{ id: 'claude-opus-5' }, { id: 'gemini-3-pro' }]
+    fetchModels.mockResolvedValueOnce({ ok: true, models, endpoint: 'fixture' })
+      .mockResolvedValueOnce({ ok: true, models: [...models, { id: 'deepseek-chat[1m]' }], endpoint: 'fixture' })
+    const close = vi.fn()
+    render(<LuoyeAiKeyDialog initialScope="shared" target={target} onClose={close} />)
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'missing-fable' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not list the chat models')
     expect(updateProvider).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'fake-new-key' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))

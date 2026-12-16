@@ -556,5 +556,5 @@ export const aboutLinks = {
   guide: repoUrl,
   issues: `${repoUrl}/issues`,
   license: `${repoUrl}/blob/main/LICENSE`,
-  pushSetup: `${repoUrl}/blob/main/mobile/PUSH_NOTIFICATIONS.md`,
+  pushSetup: 'https://github.com/zz314657917/cc-haha/blob/main/mobile/PUSH_NOTIFICATIONS.md',
 }

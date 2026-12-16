@@ -31,6 +31,10 @@ import { useUIStore } from '../../stores/uiStore'
 import { useMagpieStore } from '../../stores/magpieStore'
 import { providersApi } from '../../api/providers'
 import { modelsApi } from '../../api/models'
+import { ApiError } from '@/api/client'
+import { wsManager } from '@/api/websocket'
+import type { SavedProvider } from '@/types/provider'
+import type { LuoyeCatalogModel } from '@/api/providers'
 import { useSessionStore } from '@/stores/sessionStore'
 import { OPENAI_OFFICIAL_PROVIDER_ID } from '../../constants/openaiOfficialProvider'
 import type { ModelInfo } from '../../types/settings'
@@ -431,6 +435,108 @@ describe('ModelSelector', () => {
     expect(search).toHaveAttribute('aria-activedescendant', beta.id)
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(onChange).toHaveBeenCalledWith('beta')
+  })
+
+  describe('Luoye catalog', () => {
+    const provider: SavedProvider = {
+      id: 'key-1', name: 'Luoye', presetId: 'luoyeai', apiKey: 'masked-a', apiFormat: 'anthropic',
+      baseUrl: 'https://cn-api.3zapi.com/v1', models: { main: 'slot-only', haiku: '', sonnet: '', opus: '' },
+    }
+    const other: SavedProvider = { ...provider, id: 'custom', name: 'Custom', presetId: 'custom' }
+    const models: LuoyeCatalogModel[] = [
+      { id: 'qwen', family: 'Other', supported: true },
+      { id: 'deepseek-chat', family: 'DeepSeek', supported: true },
+      { id: 'claude-opus', family: 'Claude', supported: true },
+      { id: 'gemini-pro', family: 'Gemini', supported: true },
+      { id: 'gpt-blocked', family: 'GPT', supported: false },
+      { id: 'gpt-new', family: 'GPT', supported: true },
+      { id: 'gpt-new', family: 'GPT', supported: true },
+    ]
+    beforeEach(() => {
+      useSettingsStore.setState({ locale: 'en', setModel: vi.fn() })
+      useProviderStore.setState({
+        activeId: provider.id, hasLoadedProviders: true, providers: [provider], syncExternalChanges: async () => false,
+      })
+    })
+
+    it('groups the complete list once, skips unsupported rows and sends the actual IDs only to this session', async () => {
+      const load = vi.spyOn(providersApi, 'luoyeCatalog').mockResolvedValue({ models })
+      const send = vi.spyOn(wsManager, 'send').mockImplementation(() => {})
+      useProviderStore.setState({ activeId: other.id, providers: [provider, other] })
+      render(<ModelSelector runtimeKey="session-a" />)
+      expect(load).not.toHaveBeenCalled()
+      await clickByRole('slot-only, Custom')
+      expect(load.mock.calls.map(([id]) => id)).toEqual([provider.id])
+      const group = within(screen.getByRole('group', { name: 'Luoye' }))
+      expect(group.getAllByText(/^(GPT|Claude|Gemini|DeepSeek|Other)$/).map(el => el.textContent))
+        .toEqual(['GPT', 'Claude', 'Gemini', 'DeepSeek', 'Other'])
+      expect(group.getAllByRole('option')).toHaveLength(6)
+      expect(group.getByRole('option', { name: /gpt-blocked/ })).toBeDisabled()
+      expect(group.queryByText('slot-only')).toBeNull()
+      const search = screen.getByRole('combobox')
+      fireEvent.keyDown(search, { key: 'ArrowDown' })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      const selection = { providerId: provider.id, modelId: 'gpt-new' }
+      expect(send).toHaveBeenCalledWith('session-a', expect.objectContaining({ type: 'set_runtime_config', ...selection }))
+      expect(useSessionRuntimeStore.getState().selections['session-a']).toMatchObject(selection)
+      expect(useProviderStore.getState().activeId).toBe(other.id)
+      expect(useSettingsStore.getState().setModel).not.toHaveBeenCalled()
+      await clickByRole('gpt-new, Luoye')
+      expect(screen.getByRole('option', { name: 'gpt-new' })).toHaveAttribute('aria-selected', 'true')
+      expect(load).toHaveBeenCalledTimes(1)
+      load.mockResolvedValueOnce({ models: [models[0]!, models[5]!] })
+      await clickByRole('Refresh Luoye models')
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('gemini-pro')).toBeNull()
+      expect(screen.getByRole('option', { name: 'gpt-new' })).toHaveAttribute('aria-selected', 'true')
+      expect(send).toHaveBeenCalledTimes(1)
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Other' } })
+      expect(screen.getByRole('option')).toHaveTextContent('qwen')
+    })
+
+    it.each([401, 403, 200])('drops stale results without slot fallback on %i or an empty list', async status => {
+      const load = vi.spyOn(providersApi, 'luoyeCatalog').mockResolvedValueOnce({ models })
+        .mockRejectedValueOnce(new TypeError('offline'))
+      if (status === 200) load.mockResolvedValueOnce({ models: [] })
+      else load.mockRejectedValueOnce(new ApiError(status, {}))
+      render(<ModelSelector runtimeKey="session-a" />)
+      await clickByRole('slot-only, Luoye')
+      await clickByRole('Refresh Luoye models')
+      expect(screen.getByRole('alert')).toHaveTextContent(/try again/i)
+      expect(screen.getByText('qwen')).toBeVisible()
+      await clickByRole('Refresh Luoye models')
+      expect(screen.queryByRole('option')).toBeNull()
+      expect(screen.getByRole(status === 200 ? 'status' : 'alert')).toHaveTextContent(status === 200 ? /no chat models/i : /API key/i)
+    })
+
+    it('isolates account and key results, rejects lookalikes and uses slots only on 404', async () => {
+      const account = { ...other, id: 'luoye-account-42', baseUrl: 'https://ai.3zapi.com/v1', name: 'Account' }
+      const load = vi.spyOn(providersApi, 'luoyeCatalog').mockResolvedValueOnce({ models })
+        .mockRejectedValueOnce(new ApiError(404, {}))
+      useProviderStore.setState({ providers: [provider, account, other,
+        { ...account, id: 'luoye-account-43', baseUrl: `${account.baseUrl}/fake` },
+        { ...provider, id: 'bad', baseUrl: 'https://example.com/v1' },
+      ] })
+      render(<ModelSelector runtimeKey="session-a" />)
+      await clickByRole('slot-only, Luoye')
+      expect(load.mock.calls.map(([id]) => id)).toEqual([provider.id, account.id])
+      expect(screen.getAllByText('qwen')).toHaveLength(1)
+      expect(screen.getAllByRole('option', { name: /slot-only/ })).toHaveLength(4)
+    })
+
+    it('ignores a pending response after a key change with the same provider id', async () => {
+      let finish!: (response: { models: LuoyeCatalogModel[] }) => void
+      const load = vi.spyOn(providersApi, 'luoyeCatalog')
+        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+        .mockResolvedValueOnce({ models: [models[0]!] })
+      render(<ModelSelector runtimeKey="session-a" />)
+      await clickByRole('slot-only, Luoye')
+      expect(screen.queryByRole('option')).toBeNull()
+      await act(async () => { useProviderStore.setState({ providers: [{ ...provider, apiKey: 'masked-b' }] }) })
+      expect(load).toHaveBeenCalledTimes(2)
+      await act(async () => finish({ models }))
+      expect(screen.getByRole('option')).toHaveTextContent('qwen')
+    })
   })
 
   it('lists every model Magpie serves on the Magpie provider, not only its mapped slots', async () => {

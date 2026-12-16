@@ -64,6 +64,31 @@ test('provider and model popup searches large lists, drills down, and applies wi
     assert.ok(!JSON.stringify(root).includes('思考强度'))
     find(root, 'SearchField').props.onChangeText('missing')
     assert.equal(find(render(), 'FlatList').props.data.length, 0)
+    choice.source.luoyeCatalog = true
+    choice.models = [
+      { id: 'gemini-new', name: 'gemini-new', family: 'Gemini', supported: true },
+      { id: 'custom', name: 'custom', family: 'Other', supported: false },
+    ]
+    let refreshed = 0
+    choice.refreshCatalog = () => { refreshed++ }
+    find(root, 'SearchField').props.onChangeText('其他')
+    const filtered = find(render(), 'FlatList').props
+    assert.equal(filtered.data.length, 1)
+    const group = filtered.renderItem({ item: filtered.data[0], index: 0 })
+    assert.equal(find(group, 'Text').props.children, '其他')
+    const blocked = find(group, 'ChoiceRow').props
+    assert.match(blocked.detail, /暂不支持/)
+    assert.equal(blocked.disabled, true)
+    assert.equal(blocked.onPress, undefined)
+    find(root, 'SearchField').props.onChangeText('')
+    root = render()
+    const list = find(root, 'FlatList').props
+    const first = list.renderItem({ item: list.data[0], index: 0 })
+    assert.equal(find(first, 'Text').props.children, 'Gemini')
+    find(first, 'ChoiceRow').props.onPress()
+    assert.deepEqual(applied, { providerId: 'p99', modelId: 'gemini-new' })
+    root.props.children.find(node => node?.props?.title === '刷新模型').props.onPress()
+    assert.equal(refreshed, 1)
     // Missing auth shows its explanation and no selectable models.
     choice.source.auth = 'missing'
     assert.equal(find(render(), 'FlatList'), undefined)

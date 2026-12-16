@@ -11,6 +11,8 @@ import * as path from 'path'
 import * as os from 'os'
 import { ApiError } from '../middleware/errorHandler.js'
 import { desktopModelTransport, isDesktopAccountProvider, setDesktopModelSession } from './desktopModelRelay.js'
+import { fetchSavedLuoyeCatalog } from './providerModelCatalog.js'
+import { LuoyeCatalogError, luoyeCatalogRows } from '../../shared/luoyeCatalog.js'
 import { PROVIDER_PRESETS } from '../config/providerPresets.js'
 import { buildOpenaiEndpoint } from '../proxy/openaiEndpoint.js'
 import { buildBedrockConverseEndpoint } from '../proxy/bedrockEndpoint.js'
@@ -390,6 +392,30 @@ export class ProviderService {
     const provider = this.resolveProviderFromIndex(index, id)
     if (!provider) throw ApiError.notFound(`Provider not found: ${id}`)
     return provider
+  }
+
+  async getLuoyeCatalog(id: string) {
+    // A missing provider is not an old server: never signal the client's 404 fallback.
+    const provider = this.resolveProviderFromIndex(await this.readIndex(), id)
+    if (provider?.presetId !== 'luoyeai') throw ApiError.forbidden('Not a LuoyeAI provider')
+    const account = isDesktopAccountProvider(id)
+    const relay = account ? desktopModelTransport(id) : null
+    if (account && !relay) throw ApiError.forbidden('Account unavailable')
+    try {
+      const { chat } = await fetchSavedLuoyeCatalog(relay
+        ? { baseUrl: `${relay.baseUrl}/v1`, apiKey: relay.apiKey }
+        : provider, account)
+      // A key replacement or sign-out during the fetch invalidates this result.
+      const current = this.resolveProviderFromIndex(await this.readIndex(), id)
+      if (!current || provider.baseUrl !== current.baseUrl || provider.apiKey !== current.apiKey ||
+          provider.presetId !== current.presetId || (relay && desktopModelTransport(id)?.apiKey !== relay.apiKey)) {
+        throw new LuoyeCatalogError(403)
+      }
+      return luoyeCatalogRows(chat)
+    } catch (error) {
+      throw new ApiError(error instanceof LuoyeCatalogError ? error.status : 502,
+        'Model catalog unavailable', 'LUOYE_CATALOG_UNAVAILABLE')
+    }
   }
 
   private resolveProviderFromIndex(index: ProvidersIndex, id: string): SavedProvider | undefined {

@@ -60,6 +60,31 @@ describe('androidUpdateModel', () => {
     expect(parseAndroidReleaseManifest(null)).toBeNull()
   })
 
+  test('builds update URLs from the LuoyeAI fork releases', () => {
+    const release = releaseFromManifest(validManifest, { discoveredVia: 'github' })
+    expect(release.downloadUrl).toBe(
+      'https://github.com/zz314657917/cc-haha/releases/download/v0.8.1/cc-haha-mobile-0.1.7-12345678-1234-1234-1234-123456789abc.apk'
+    )
+    expect(release.releaseUrl).toBe('https://github.com/zz314657917/cc-haha/releases/tag/v0.8.1')
+    const vm = buildAndroidUpdateViewModel(baseSnapshot({ status: 'error', errorKind: 'manifest_unavailable' }))
+    expect(vm.calloutText).toContain('安卓更新清单')
+    expect(vm.actions.some(action => action.kind === 'openBrowser')).toBe(true)
+    expect(vm.browserUrl).toBe('https://github.com/zz314657917/cc-haha/releases/latest')
+    expect(vm.copyUrl).toBe('https://github.com/zz314657917/cc-haha/releases/latest')
+  })
+
+  test('a missing manifest on recheck does not offer the previous APK or tag', () => {
+    const release = releaseFromManifest(validManifest, { discoveredVia: 'desktop' })
+    const vm = buildAndroidUpdateViewModel(baseSnapshot({
+      status: 'error', errorPhase: 'check', errorKind: 'manifest_unavailable',
+      release, totalBytes: 64_000_000,
+    }))
+    expect(vm.browserUrl).toBe('https://github.com/zz314657917/cc-haha/releases/latest')
+    expect(vm.copyUrl).toBe(vm.browserUrl)
+    expect(vm.headline).toBe('检查更新')
+    expect(vm.sizeBadge).toBeNull()
+  })
+
   test('compares mobile semver independently from desktop release tag', () => {
     expect(compareSemver('0.1.7', '0.1.6')).toBeGreaterThan(0)
     expect(compareSemver('0.1.6', '0.1.6')).toBe(0)

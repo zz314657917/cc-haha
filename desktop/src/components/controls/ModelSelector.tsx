@@ -1,7 +1,9 @@
 import { MODEL_SLOTS, type ModelSlot } from '@/lib/providerModelContext'
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, Check, ChevronDown, Network, Zap } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, Network, RefreshCw, Zap } from 'lucide-react'
+import { IconButton } from '@/components/ui/IconButton'
+import { useLuoyeCatalogs, type LuoyeCatalog } from '@/components/controls/useLuoyeCatalogs'
 import {
   COMPOSER_MENU_ITEM,
   COMPOSER_MENU_ITEM_ACTIVE,
@@ -76,11 +78,13 @@ import {
   isClaudeFastModeSupportedModel,
 } from '../../../../src/shared/claudeFastMode'
 
+type SelectorModel = ModelInfo & { familyLabel?: string; unsupported?: boolean }
+
 export type ModelProviderChoice = {
   providerId: string | null
   providerName: string
   isDefault: boolean
-  models: ModelInfo[]
+  models: SelectorModel[]
 }
 
 type Props = {
@@ -324,6 +328,8 @@ function buildProviderChoices(
   openAIOfficialLoggedIn: boolean,
   grokOfficialLoggedIn: boolean,
   deepSeekAccountLoggedIn: boolean,
+  luoyeCatalogs: Map<string, LuoyeCatalog>,
+  otherFamilyLabel: string,
   magpieCatalog: readonly MagpieModel[] | null = null,
   describeMagpieModel: (model: MagpieModel) => string = (model) => model.displayName,
 ): ModelProviderChoice[] {
@@ -376,13 +382,20 @@ function buildProviderChoices(
   }
 
   for (const provider of providers) {
+    const catalog = luoyeCatalogs.get(provider.id)
     choices.push({
       providerId: provider.id,
       providerName: provider.name,
       isDefault: activeId === provider.id,
-      models: isMagpieProvider(provider) && magpieCatalog?.length
-        ? buildMagpieProviderModels(provider, labels, magpieCatalog, describeMagpieModel)
-        : buildProviderModels(provider, labels),
+      models: catalog && catalog.status !== 'legacy'
+        ? catalog.models.map(({ id, family, supported }) => ({
+            ...buildProviderModelRow(provider, id, id, ''),
+            familyLabel: family === 'Other' ? otherFamilyLabel : family,
+            unsupported: !supported,
+          }))
+        : isMagpieProvider(provider) && magpieCatalog?.length
+          ? buildMagpieProviderModels(provider, labels, magpieCatalog, describeMagpieModel)
+          : buildProviderModels(provider, labels),
     })
   }
 
@@ -429,8 +442,8 @@ function buildAntigravityChoice(
   }
 }
 
-function modelMatchesSearch(model: ModelInfo, query: string): boolean {
-  return [model.id, model.name, model.description]
+function modelMatchesSearch(model: SelectorModel, query: string): boolean {
+  return [model.id, model.name, model.description, model.familyLabel ?? '']
     .some(value => value.toLocaleLowerCase().includes(query))
 }
 
@@ -753,6 +766,12 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     antigravityEnabled,
   )
 
+  const savedProviders = useMemo(() => savedProvidersOnly
+    ? providers.filter((provider) => (provider.runtimeKind ?? 'anthropic_compatible') === 'anthropic_compatible')
+    : providers, [providers, savedProvidersOnly])
+  const { catalogs: luoyeCatalogs, refresh: refreshLuoye } = useLuoyeCatalogs(
+    savedProviders, open, isRuntimeScoped && runtimeChoices === undefined && !isAntigravityLocked, lockedProviderId,
+  )
   const providerChoices = useMemo(
     () => {
       if (isAntigravityLocked && runtimeChoices === undefined) {
@@ -762,9 +781,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
         ...(leadingChoices ?? []),
         ...(shouldIncludeAntigravity ? [antigravityChoice] : []),
         ...(runtimeChoices ?? buildProviderChoices(
-          savedProvidersOnly
-            ? providers.filter((provider) => (provider.runtimeKind ?? 'anthropic_compatible') === 'anthropic_compatible')
-            : providers,
+          savedProviders,
           activeId,
           availableModels,
           officialCatalogs,
@@ -778,6 +795,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
           openAIOAuthStatus?.loggedIn === true && !savedProvidersOnly,
           grokOAuthStatus?.loggedIn === true && !savedProvidersOnly,
           deepSeekOAuthStatus?.loggedIn === true && !savedProvidersOnly,
+          luoyeCatalogs,
+          t('model.familyOther'),
           magpieCatalog,
           describeMagpieModel,
         )),
@@ -795,7 +814,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       activeId,
       availableModels,
       officialCatalogs,
-      providers,
+      savedProviders,
+      luoyeCatalogs,
       deepSeekAccountModels,
       roleLabels,
       t,
@@ -844,6 +864,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       let emittedOrchestratorGroup = false
 
       return choice.models.flatMap((model) => {
+        if (model.unsupported) return []
         if (collapseOrchestrators && isAntigravityOrchestratorModelId(model.id)) {
           if (emittedOrchestratorGroup) return []
           emittedOrchestratorGroup = true
@@ -1263,8 +1284,9 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       return modelChoices[next]!.optionId
     })
   }
-  const searchField = (
+  const searchInput = (
     <SearchField
+      containerClassName={luoyeCatalogs.size ? 'min-w-0 flex-1' : undefined}
       ref={searchInputRef}
       value={searchQuery}
       onChange={(query) => {
@@ -1289,6 +1311,34 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       activeDescendantId={activeModelOptionId}
       trailing={!isMobileBrowser ? <Kbd size="xs" appearance="subtle">Esc</Kbd> : undefined}
     />
+  )
+
+  const catalogNotices = [...luoyeCatalogs].flatMap(([id, { status, models }]) => {
+    const message = status === 'denied' ? t('model.catalogDenied')
+      : status === 'error' ? t('model.catalogError')
+      : status === 'loading' ? t('common.loading')
+      : status === 'ready' && !models.length ? t('model.catalogEmpty')
+      : null
+    if (!message) return []
+    const error = status === 'denied' || status === 'error'
+    return [(
+      <div key={id} role={error ? 'alert' : 'status'} className="px-2 py-1 text-xs text-[var(--color-text-secondary)]">
+        {savedProviders.find(provider => provider.id === id)?.name} · {message}
+      </div>
+    )]
+  })
+  const searchField = luoyeCatalogs.size === 0 ? searchInput : (
+    <div className="flex items-center gap-1">
+      {searchInput}
+      <IconButton
+        label={t('model.refreshLuoye')}
+        size={isMobileBrowser ? '2xl' : 'md'}
+        icon={<RefreshCw size={15} strokeWidth={1.75} />}
+        loading={[...luoyeCatalogs.values()].some(catalog => catalog.status === 'loading')}
+        aria-describedby={catalogNotices.length ? `${modelListId}-notices` : undefined}
+        onClick={refreshLuoye}
+      />
+    </div>
   )
 
   const showAntigravityStatus = isAntigravityLocked || shouldIncludeAntigravity
@@ -1336,7 +1386,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
             {antigravityNotice}
           </div>
         )}
-        {!hasMatchingModels && !antigravityNotice && !antigravityLoadingModels && (
+        {catalogNotices.length > 0 && <div id={`${modelListId}-notices`}>{catalogNotices}</div>}
+        {!hasMatchingModels && !catalogNotices.length && !antigravityNotice && !antigravityLoadingModels && (
           <div
             role="status"
             className={`flex items-center justify-center px-4 text-center text-[13px] text-[var(--color-text-tertiary)] ${isMobileBrowser ? 'min-h-28' : 'min-h-24'}`}
@@ -1385,7 +1436,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                     const collapseOrchestrators = choiceOrchestratorModels.length > 1
                     let renderedOrchestratorGroup = false
 
-                    return choice.models.map((model) => {
+                    return choice.models.map((model, index) => {
                       const isOrchestratorModel = isAntigravityChoice && isAntigravityOrchestratorModelId(model.id)
                       if (collapseOrchestrators && isOrchestratorModel) {
                         if (renderedOrchestratorGroup) return null
@@ -1459,10 +1510,12 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                             ? 'bg-[var(--color-surface-hover)]'
                             : COMPOSER_MENU_ITEM_ACTIVE
                           : ''
-                      return (
+                      const option = (
                         <button
-                          key={`${choice.providerId ?? 'official'}:${model.id}`}
+                          key={optionId}
                           id={optionId}
+                          disabled={model.unsupported}
+                          aria-disabled={model.unsupported || undefined}
                           type="button"
                           role="option"
                           aria-selected={isSelected}
@@ -1532,7 +1585,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                             completeModelSelection()
                           }}
                           aria-current={isSelected || undefined}
-                          className={`${COMPOSER_MENU_ITEM} ${isMobileBrowser ? 'min-h-[56px] py-3' : ''} ${rowHighlightClass}`}
+                          className={`${COMPOSER_MENU_ITEM} disabled:cursor-not-allowed disabled:opacity-50 ${isMobileBrowser ? 'min-h-[56px] py-3' : ''} ${rowHighlightClass}`}
                         >
                           {isOrchestratorModel ? (
                             <Network
@@ -1564,10 +1617,18 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
                             )}
                           </div>
 
+                          {model.unsupported && <span className="shrink-0 text-[11px]">{t('model.catalogUnsupported')}</span>}
                           {isSelected && (
                             <Check aria-hidden="true" size={14} strokeWidth={1.75} className="flex-shrink-0 text-[var(--color-brand)]" />
                           )}
                         </button>
+                      )
+                      if (!model.familyLabel || choice.models[index - 1]?.familyLabel === model.familyLabel) return option
+                      return (
+                        <Fragment key={optionId}>
+                          <div className={COMPOSER_MENU_SECTION}>{model.familyLabel}</div>
+                          {option}
+                        </Fragment>
                       )
                     })
                   })()}

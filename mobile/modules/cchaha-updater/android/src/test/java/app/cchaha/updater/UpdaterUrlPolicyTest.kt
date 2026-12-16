@@ -10,18 +10,39 @@ class UpdaterUrlPolicyTest {
   @Test
   fun acceptsPinnedGitHubManifestAndApkUrls() {
     val manifest = UpdaterUrlPolicy.validateGitHubManifestUrl(UpdaterUrlPolicy.GITHUB_MANIFEST_URL)
-    assertEquals("github.com", manifest.host)
+    assertEquals("https://github.com/zz314657917/cc-haha/releases/latest/download/mobile-release-android.json", manifest.toString())
 
     val apk = UpdaterUrlPolicy.validateGitHubApkUrl(
-      "https://github.com/NanmiCoder/cc-haha/releases/download/v0.8.0/cc-haha-mobile-0.1.7-abc123.apk",
+      "https://github.com/zz314657917/cc-haha/releases/download/v0.8.0/cc-haha-mobile-0.1.7-abc123.apk",
     )
     assertEquals("github.com", apk.host)
   }
 
   @Test(expected = UpdaterException::class)
-  fun rejectsOtherGitHubReposOrHttpDowngrade() {
+  fun rejectsUpstreamManifest() {
+    UpdaterUrlPolicy.validateGitHubManifestUrl(
+      "https://github.com/NanmiCoder/cc-haha/releases/latest/download/mobile-release-android.json",
+    )
+  }
+
+  @Test(expected = UpdaterException::class)
+  fun rejectsHttpDowngrade() {
+    UpdaterUrlPolicy.validateGitHubApkUrl(
+      "http://github.com/zz314657917/cc-haha/releases/download/v0.8.0/cc-haha-mobile-0.1.7.apk",
+    )
+  }
+
+  @Test(expected = UpdaterException::class)
+  fun rejectsOtherGitHubRepos() {
     UpdaterUrlPolicy.validateGitHubApkUrl(
       "https://github.com/evil/cc-haha/releases/download/v0.8.0/cc-haha-mobile-0.1.7.apk",
+    )
+  }
+
+  @Test(expected = UpdaterException::class)
+  fun rejectsUpstreamGitHubRepository() {
+    UpdaterUrlPolicy.validateGitHubApkUrl(
+      "https://github.com/NanmiCoder/cc-haha/releases/download/v0.8.0/cc-haha-mobile-0.1.7.apk",
     )
   }
 
@@ -34,7 +55,11 @@ class UpdaterUrlPolicyTest {
       "https://release-assets.githubusercontent.com/github-production-release-asset-2e65be/123".toHttpUrl(),
     )
 
+    UpdaterUrlPolicy.validateGitHubRedirectUrl(
+      "https://github.com/zz314657917/cc-haha/releases/download/v0.9.5/mobile-release-android.json".toHttpUrl(),
+    )
     val blocked = listOf(
+      "https://github.com/NanmiCoder/cc-haha/releases/download/v0.9.5/mobile-release-android.json",
       "http://objects.githubusercontent.com/asset.apk",
       "https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/fake.apk",
       "https://avatars.githubusercontent.com/u/1",

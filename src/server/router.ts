@@ -138,7 +138,9 @@ async function handleApiRequestWithoutPerformance(req: Request, url: URL, contex
         body.updateCheck = safeUpdateCheck
       }
     }
-    return Response.json(body, { status: response.status })
+    return Response.json(body, { status: response.status,
+      ...(response.headers.get('cache-control') === 'no-store' && { headers: { 'Cache-Control': 'no-store' } }),
+    })
   } catch {
     return Response.json({ error: 'Remote settings request failed' }, { status: 400 })
   }

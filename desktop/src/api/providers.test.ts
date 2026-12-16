@@ -15,6 +15,12 @@ describe('providersApi.authStatus', () => {
     vi.clearAllMocks()
   })
 
+  it('requests the Luoye catalog by encoded provider id without sending credentials', () => {
+    const { signal } = new AbortController()
+    providersApi.luoyeCatalog('team a/b&c', signal)
+    expect(apiGetMock).toHaveBeenCalledWith('/api/providers/team%20a%2Fb%26c/luoye-catalog', { signal })
+  })
+
   it('asks about the global default when no provider is named', () => {
     providersApi.authStatus()
     expect(apiGetMock).toHaveBeenCalledWith('/api/providers/auth-status')

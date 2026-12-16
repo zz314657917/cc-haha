@@ -77,7 +77,12 @@ export function useRuntimeChoice({
     message: string
   } | null>(null)
   const [revision, setRevision] = useState(0)
-  const [catalogRevision, setCatalogRevision] = useState(0)
+  // RunSheet and effort controls also read this hook. Only an explicit provider
+  // choice in this directory may query the computer's live Luoye catalog.
+  const [catalogRequest, setCatalogRequest] = useState<{
+    directory: RuntimeDirectory | null
+    id: string | null
+  } | null>(null)
   const [manualRefreshingAntigravity, setManualRefreshingAntigravity] = useState(false)
   const initialProvider = initial?.providerId
   const initialModel = initial?.modelId
@@ -188,6 +193,8 @@ export function useRuntimeChoice({
     const controller = new AbortController()
     loadRuntimeModels(client, directory, effectiveProviderId, controller.signal, {
       skipEmptyAntigravityDiscover: autoDiscoveredFor === request,
+      skipLuoyeCatalog:
+        defaultScope || catalogRequest?.directory !== directory || catalogRequest.id !== effectiveProviderId,
     })
       .then((models) => {
         if (!controller.signal.aborted)
@@ -209,7 +216,8 @@ export function useRuntimeChoice({
     client,
     directory,
     effectiveProviderId,
-    catalogRevision,
+    catalogRequest,
+    defaultScope,
     request,
   ])
   const catalogReady = Boolean(
@@ -246,6 +254,11 @@ export function useRuntimeChoice({
       setManualRefreshingAntigravity(false)
     }
   }
+  function refreshCatalog(id: string | null) {
+    setCatalog(null)
+    setModelError(null)
+    setCatalogRequest({ directory, id })
+  }
   return {
     loading,
     directory,
@@ -257,13 +270,12 @@ export function useRuntimeChoice({
     providerId: effectiveProviderId,
     selectProvider(id: string | null) {
       if (locked && id !== lockedIdentity) return
-      // Retrying this source must not reload the directory and reset to initial.
-      if (id === effectiveProviderId && modelError?.directory === directory && modelError.id === id)
-        setCatalogRevision((value) => value + 1)
+      if (id !== effectiveProviderId || source?.luoyeCatalog || modelError?.id === id)
+        refreshCatalog(id)
       setProviderId(id)
       if (id !== effectiveProviderId) setModelId('')
-      setModelError(null)
     },
+    refreshCatalog: () => refreshCatalog(effectiveProviderId),
     catalogReady,
     models,
     modelId,
@@ -280,12 +292,16 @@ export function useRuntimeChoice({
     reload: () => setRevision((value) => value + 1),
     /** 可以应用的选择；来源未授权或还没选模型时为 null。 */
     selection:
-      model && source?.auth === 'ready'
+      model && model.supported !== false && source?.auth === 'ready'
         ? runtimeModelSelection(effectiveProviderId, model, { ...initial, effortLevel: effort } as RuntimeConfig, defaultScope)
         : null,
   }
 }
 export type RuntimeChoice = ReturnType<typeof useRuntimeChoice>
+
+function familyLabel(family: Model['family']) {
+  return family === 'Other' ? '其他' : family
+}
 
 /** Two short steps in one bottom sheet; source and model lists scroll independently. */
 export function RuntimeChoiceView({
@@ -313,7 +329,7 @@ export function RuntimeChoiceView({
     !search || source.name.toLocaleLowerCase().includes(search)
   )
   const models = choice.models.filter((model) =>
-    !search || `${model.name} ${model.id} ${model.description ?? ''}`.toLocaleLowerCase().includes(search)
+    !search || `${model.name} ${model.id} ${model.description ?? ''} ${familyLabel(model.family) ?? ''}`.toLocaleLowerCase().includes(search)
   )
   const isAntigravity = choice.providerId === ANTIGRAVITY_PROVIDER_ID
   const antigravityAccount = isAntigravity
@@ -399,23 +415,45 @@ export function RuntimeChoiceView({
           keyboardShouldPersistTaps="handled"
           data={models}
           keyExtractor={(model) => model.id}
-          renderItem={({ item }) => (
-            <ChoiceRow
-              title={item.name}
-              detail={modelDetail(item) || undefined}
-              selected={item.id === choice.modelId}
-              disabled={busy}
-              onPress={() => {
-                choice.selectModel(item.id)
-                onApply?.(choice.selectConfig(item), item)
-              }}
-            />
+          renderItem={({ item, index }) => {
+            const unsupported = item.supported === false
+            const row = (
+              <ChoiceRow
+                title={item.name}
+                detail={unsupported ? '暂不支持此模型对话' : modelDetail(item) || undefined}
+                selected={item.id === choice.modelId}
+                disabled={busy || unsupported}
+                onPress={unsupported ? undefined : () => {
+                  choice.selectModel(item.id)
+                  onApply?.(choice.selectConfig(item), item)
+                }}
+              />
+            )
+            if (!item.family || item.family === models[index - 1]?.family) return row
+            return (
+              <View>
+                <Text style={{ color: colors.ink2, fontWeight: '600', paddingHorizontal: 14, paddingTop: 12 }}>
+                  {familyLabel(item.family)}
+                </Text>
+                {row}
+              </View>
+            )
+          }}
+          ListEmptyComponent={choice.error ? undefined : (
+            <Text style={{ color: colors.ink3, padding: 16 }}>
+              {query ? '没有匹配的模型。' : '这个供应商没有可用模型。'}
+            </Text>
           )}
-          ListEmptyComponent={<Text style={{ color: colors.ink3, padding: 16 }}>{query ? '没有匹配的模型。' : '这个供应商没有可用模型。'}</Text>}
         />
       )}
       {warning ? <Callout>{warning}</Callout> : null}
-      {activeStep === 'models' && isAntigravity && choice.refreshAntigravity ? (
+      {activeStep === 'models' && choice.source?.luoyeCatalog ? (
+        <TextButton
+          title={choice.error ? '重试' : '刷新模型'}
+          disabled={busy || choice.loading || (!choice.catalogReady && !choice.error)}
+          onPress={choice.refreshCatalog}
+        />
+      ) : activeStep === 'models' && isAntigravity && choice.refreshAntigravity ? (
         <TextButton
           title={choice.refreshingAntigravity ? '正在刷新…' : '刷新 Antigravity'}
           disabled={refreshDisabled}

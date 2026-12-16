@@ -22,6 +22,8 @@ import {
 import { isVertexEndpointUrl, normalizeGeminiModelName } from '../proxy/geminiEndpoint.js'
 import { DEFAULT_AZURE_OPENAI_API_VERSION, isAzureOpenaiEndpoint } from '../proxy/openaiEndpoint.js'
 import type { ApiFormat, ProviderProxyConfig } from '../types/provider.js'
+import { PROVIDER_PRESETS } from '../config/providerPresets.js'
+import { fetchLuoyeCatalog, LuoyeCatalogError } from '../../shared/luoyeCatalog.js'
 
 export type FetchedModel = {
   id: string
@@ -212,6 +214,26 @@ export function buildModelsUrlCandidates(
   return dedupe(candidates).map(assertHttpUrl)
 }
 
+const luoyeEndpoints = PROVIDER_PRESETS.find(p => p.id === 'luoyeai')?.regionalEndpoints ?? []
+const isLuoyeEndpoint = (url: string) => luoyeEndpoints.some(node => node.baseUrl === url)
+
+// Relay credentials are per-session and must never go through a system proxy.
+export async function fetchSavedLuoyeCatalog(input: FetchProviderModelsInput, relay = false) {
+  const allowed = relay ? /^http:\/\/127\.0\.0\.1:\d+\/luoye-account-[1-9]\d{0,15}\/v1$/.test(input.baseUrl)
+    : isLuoyeEndpoint(input.baseUrl)
+  if (!allowed || !input.apiKey) throw new LuoyeCatalogError(403)
+  const network = relay ? null : resolveProviderNetworkSettings(await loadNetworkSettings(), input.proxy)
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)
+  return fetchLuoyeCatalog(path => {
+    const url = `${input.baseUrl}/${path}`
+    return fetch(url, {
+      ...(network ? getNetworkProxyFetchOptions(network, url) : { proxy: false as const }),
+      method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store', signal,
+      headers: { Accept: 'application/json', Authorization: `Bearer ${input.apiKey}` },
+    })
+  }, input.apiKey)
+}
+
 /**
  * Fetch a provider's model list. Upstream failures are reported as
  * `{ ok: false }` results — this never throws for them.
@@ -232,6 +254,18 @@ export async function fetchProviderModels(
         ? 'Base URL is required to fetch models'
         : 'Base URL and API key are both required to fetch models',
       endpointsTried: [],
+    }
+  }
+
+  if (isLuoyeEndpoint(baseUrl) && !input.modelsUrl && !input.isFullUrl) {
+    const endpoint = `${baseUrl}/model-catalog`
+    try {
+      const { chat, images } = await fetchSavedLuoyeCatalog({ ...input, baseUrl, apiKey })
+      return { ok: true, models: [...chat, ...images].map(id => ({ id })), endpoint }
+    } catch (error) {
+      const denied = error instanceof LuoyeCatalogError && (error.status === 401 || error.status === 403)
+      return { ok: false, errorCode: denied ? 'auth-failed' : 'network',
+        message: 'Model catalog unavailable', endpointsTried: [endpoint] }
     }
   }
 

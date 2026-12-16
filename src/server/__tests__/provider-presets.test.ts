@@ -585,6 +585,8 @@ describe('provider presets API', () => {
     test('routes Claude to Messages and GPT to Responses through the proxy', () => {
       expect(providerNeedsProxy(luoyeai.apiFormat, undefined)).toBe(true)
       expect(resolveModelApiFormat(luoyeai.modelApiFormats, 'claude-opus-5-5')).toBe('anthropic')
+      expect(resolveModelApiFormat(luoyeai.modelApiFormats, 'gemini-fixture')).toBe('anthropic')
+      expect(resolveModelApiFormat(luoyeai.modelApiFormats, 'deepseek-fixture') ?? luoyeai.apiFormat).toBe('openai_responses')
       expect(resolveModelApiFormat(luoyeai.modelApiFormats, 'gpt-6-sol') ?? luoyeai.apiFormat).toBe('openai_responses')
     })
 

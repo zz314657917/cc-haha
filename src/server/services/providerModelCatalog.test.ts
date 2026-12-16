@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { buildModelsUrlCandidates, fetchProviderModels } from './providerModelCatalog.js'
+import { buildModelsUrlCandidates, fetchProviderModels, fetchSavedLuoyeCatalog } from './providerModelCatalog.js'
 import { PROVIDER_PRESETS } from '../config/providerPresets.js'
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
@@ -288,6 +288,31 @@ describe('provider proxy override', () => {
 })
 
 describe('fetchProviderModels', () => {
+  test('saved Luoye credentials cannot be sent to arbitrary destinations or across transports', async () => {
+    stubFetchSequence([])
+    const apiKey = 'fixture-credential'
+    await expect(fetchSavedLuoyeCatalog({ baseUrl: 'https://fixture.invalid/v1', apiKey })).rejects.toMatchObject({ status: 403 })
+    await expect(fetchSavedLuoyeCatalog({ baseUrl: 'https://ai.3zapi.com/v1', apiKey }, true)).rejects.toMatchObject({ status: 403 })
+    expect(calls).toHaveLength(0)
+  })
+
+  test('LuoyeAI setup gets chat and image defaults only from the fixed regional catalog', async () => {
+    const baseUrl = 'https://cn-api.3zapi.com/v1'
+    const apiKey = 'placeholder-not-a-secret'
+    stubFetchSequence([
+      () => jsonResponse({ chat_models: ['gemini-fixture', 'deepseek-test'], image_models: ['gpt-image-test'], video_models: ['veo-test'] }),
+      () => textResponse(apiKey, 403),
+    ])
+    const result = await fetchProviderModels({ baseUrl, apiKey })
+    expect(result).toMatchObject({ ok: true, models: [{ id: 'gemini-fixture' }, { id: 'deepseek-test' }, { id: 'gpt-image-test' }] })
+    expect(calls[0]?.url).toBe(`${baseUrl}/model-catalog`)
+    expect(calls[0]?.init).toMatchObject({ method: 'GET', redirect: 'error', credentials: 'omit' })
+    const denied = await fetchProviderModels({ baseUrl, apiKey })
+    expect(denied).toMatchObject({ ok: false, errorCode: 'auth-failed' })
+    expect(JSON.stringify(denied)).not.toContain(apiKey)
+    expect(calls).toHaveLength(2)
+  })
+
   test('reports missing config without any network I/O', async () => {
     stubFetch(() => { throw new Error('fetch must not be called') })
 

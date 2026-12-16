@@ -333,6 +333,12 @@ export async function handleProvidersApi(
       throw methodNotAllowed(req.method)
     }
 
+    if (action === 'luoye-catalog' && segments.length === 4) {
+      if (req.method !== 'GET') throw methodNotAllowed(req.method)
+      const models = await providerService.getLuoyeCatalog(id)
+      return Response.json({ models }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+
     // /api/providers/:id/activate
     if (action === 'activate') {
       if (req.method !== 'POST') throw methodNotAllowed(req.method)

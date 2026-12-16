@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { test } from 'bun:test'
 
 test('failed same-provider catalog retries independently and aborted responses cannot overwrite a new provider', () => {
@@ -12,13 +11,12 @@ test('failed same-provider catalog retries independently and aborted responses c
   const script = `
 import { mock } from 'bun:test'
 import assert from 'node:assert/strict'
-const root = ${JSON.stringify(fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, ''))}
 let cursor = 0
 const slots: any[] = []
 let effects: (() => void)[] = []
 let dirty = false
 const equal = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
-mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
+mock.module(${JSON.stringify(import.meta.resolve('react'))}, () => ({
   default: {},
   useState(initial: any) {
     const id = cursor++
@@ -39,15 +37,16 @@ mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
     }
   },
 }))
-mock.module(\`\${root}/mobile/node_modules/react-native\`, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
-mock.module(\`\${root}/mobile/src/ui/Text\`, () => ({ Text: 'Text' }))
-mock.module(\`\${root}/mobile/src/ui/kit\`, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
-mock.module(\`\${root}/mobile/src/ui/theme\`, () => ({ errorText:String }))
-mock.module(\`\${root}/mobile/src/ui/newtask/ChoiceRow\`, () => ({ ChoiceRow:'ChoiceRow' }))
+mock.module(${JSON.stringify(import.meta.resolve('react-native'))}, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./Text'))}, () => ({ Text: 'Text' }))
+mock.module(${JSON.stringify(import.meta.resolve('./kit'))}, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./theme'))}, () => ({ errorText:String }))
+mock.module(${JSON.stringify(import.meta.resolve('./newtask/ChoiceRow'))}, () => ({ ChoiceRow:'ChoiceRow' }))
 let modelCalls = 0, directoryCalls = 0
 let slowResolve, slowSignal
-const directory = { activeId: null, antigravity: null, sources:[{id:null,auth:'ready',name:'Claude'},{id:'slow',auth:'ready',name:'Slow'},{id:'next',auth:'ready',name:'Next'}] }
-mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
+const directory = { activeId: null, antigravity: null, sources:[{id:null,auth:'ready',name:'Claude'},{id:'slow',auth:'ready',name:'Slow'},{id:'next',auth:'ready',name:'Next'},{id:'luoye',auth:'ready',name:'Luoye',luoyeCatalog:true}] }
+let luoyeCalls = 0
+mock.module(${JSON.stringify(import.meta.resolve('../core/runtimeCatalog'))}, () => ({
   ANTIGRAVITY_LOGIN_GUIDANCE: '请先在电脑终端运行 agy acp --login 完成登录，然后回到这里刷新。',
   ANTIGRAVITY_PROVIDER_ID: 'antigravity-acp',
   antigravityAccountLabel: () => null,
@@ -57,14 +56,21 @@ mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
   discoverAntigravity: async () => null,
   withAntigravityStatus: (dir: any) => dir,
   loadRuntimeDirectory:async()=>{ directoryCalls++; return directory },
-  loadRuntimeModels:async(_client,_directory,id,signal)=>{
+  loadRuntimeModels:async(_client,_directory,id,signal,options)=>{
+    if (id==='luoye') {
+      if (options.skipLuoyeCatalog) return [{id:'manual',name:'Manual'}]
+      luoyeCalls++
+      if (luoyeCalls===2) { slowSignal=signal; return new Promise(resolve=>{slowResolve=resolve}) }
+      if (luoyeCalls===3) throw new Error('授权失败')
+      return [{id:'real',name:'Real',supported:true},{id:'blocked',name:'Blocked',supported:false}]
+    }
     modelCalls++
     if (modelCalls===1) throw new Error('catalog unavailable')
     if (id==='slow') { slowSignal=signal; return new Promise(resolve=>{slowResolve=resolve}) }
     return [{id:id==='next'?'next-model':'recovered',name:'Recovered'}]
   },
 }))
-const { useRuntimeChoice } = await import(\`\${root}/mobile/src/ui/RuntimePicker\`)
+const { useRuntimeChoice } = await import(${JSON.stringify(import.meta.resolve('./RuntimePicker'))})
 const client = {}
 let choice: ReturnType<typeof useRuntimeChoice>
 async function settle() {
@@ -100,6 +106,37 @@ assert.equal(choice!.providerId,'next')
 assert.equal(choice!.models[0].id,'next-model','late aborted response must not replace destination catalog')
 assert.equal(directoryCalls,1)
 
+directory.activeId = 'luoye'
+choice!.reload()
+await settle()
+assert.equal(luoyeCalls,0,'reading current model capabilities must not trigger discovery')
+choice!.selectProvider('luoye')
+await settle()
+assert.equal(luoyeCalls,1)
+choice!.selectModel('blocked')
+await settle()
+assert.equal(choice!.selection,null)
+choice!.selectModel('real')
+await settle()
+assert.deepEqual(choice!.selection,{providerId:'luoye',modelId:'real'})
+choice!.refreshCatalog()
+await settle()
+assert.equal(choice!.catalogReady,false)
+assert.equal(choice!.selection,null)
+choice!.refreshCatalog()
+await settle()
+assert.equal(slowSignal.aborted,true)
+slowResolve([{id:'real',name:'Stale'}])
+await settle()
+assert.match(choice!.error,/授权失败/)
+assert.deepEqual(choice!.models,[])
+assert.equal(choice!.selection,null)
+choice!.refreshCatalog()
+await settle()
+assert.equal(choice!.error,'')
+assert.equal(choice!.models[0].name,'Real')
+assert.equal(directoryCalls,2,'refresh only the selected catalog')
+
   `
   try {
     const file = join(dir, 'hook.ts')
@@ -115,13 +152,12 @@ test('locked Antigravity choice auto-discovers unchecked status, blocks cross-en
   const script = `
 import { mock } from 'bun:test'
 import assert from 'node:assert/strict'
-const root = ${JSON.stringify(fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, ''))}
 let cursor = 0
 const slots: any[] = []
 let effects: (() => void)[] = []
 let dirty = false
 const equal = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
-mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
+mock.module(${JSON.stringify(import.meta.resolve('react'))}, () => ({
   default: {},
   useState(initial: any) {
     const id = cursor++
@@ -142,11 +178,11 @@ mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
     }
   },
 }))
-mock.module(\`\${root}/mobile/node_modules/react-native\`, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
-mock.module(\`\${root}/mobile/src/ui/Text\`, () => ({ Text: 'Text' }))
-mock.module(\`\${root}/mobile/src/ui/kit\`, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
-mock.module(\`\${root}/mobile/src/ui/theme\`, () => ({ errorText:String }))
-mock.module(\`\${root}/mobile/src/ui/newtask/ChoiceRow\`, () => ({ ChoiceRow:'ChoiceRow' }))
+mock.module(${JSON.stringify(import.meta.resolve('react-native'))}, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./Text'))}, () => ({ Text: 'Text' }))
+mock.module(${JSON.stringify(import.meta.resolve('./kit'))}, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./theme'))}, () => ({ errorText:String }))
+mock.module(${JSON.stringify(import.meta.resolve('./newtask/ChoiceRow'))}, () => ({ ChoiceRow:'ChoiceRow' }))
 let discoverCalls: Array<boolean | undefined> = []
 const initialDir = {
   activeId: null,
@@ -162,7 +198,7 @@ const readyStatus = {
   status: 'ready',
   models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', supportedReasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' }],
 }
-mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
+mock.module(${JSON.stringify(import.meta.resolve('../core/runtimeCatalog'))}, () => ({
   ANTIGRAVITY_LOGIN_GUIDANCE: '请先在电脑终端运行 agy acp --login 完成登录，然后回到这里刷新。',
   ANTIGRAVITY_PROVIDER_ID: 'antigravity-acp',
   antigravityAccountLabel: () => null,
@@ -190,7 +226,7 @@ mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
   }),
   loadRuntimeModels: async (_client: any, dir: any, id: any) => (id === 'antigravity-acp' && dir.antigravity?.status === 'ready' ? dir.antigravity.models : []),
 }))
-const { useRuntimeChoice } = await import(\`\${root}/mobile/src/ui/RuntimePicker\`)
+const { useRuntimeChoice } = await import(${JSON.stringify(import.meta.resolve('./RuntimePicker'))})
 const client = {}
 let choice: ReturnType<typeof useRuntimeChoice>
 async function settle() {
@@ -234,13 +270,12 @@ test('ready Antigravity with empty models auto-discovers once and does not loop 
   const script = `
 import { mock } from 'bun:test'
 import assert from 'node:assert/strict'
-const root = ${JSON.stringify(fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, ''))}
 let cursor = 0
 const slots: any[] = []
 let effects: (() => void)[] = []
 let dirty = false
 const equal = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
-mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
+mock.module(${JSON.stringify(import.meta.resolve('react'))}, () => ({
   default: {},
   useState(initial: any) {
     const id = cursor++
@@ -261,11 +296,11 @@ mock.module(\`\${root}/mobile/node_modules/react\`, () => ({
     }
   },
 }))
-mock.module(\`\${root}/mobile/node_modules/react-native\`, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
-mock.module(\`\${root}/mobile/src/ui/Text\`, () => ({ Text: 'Text' }))
-mock.module(\`\${root}/mobile/src/ui/kit\`, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
-mock.module(\`\${root}/mobile/src/ui/theme\`, () => ({ errorText:String }))
-mock.module(\`\${root}/mobile/src/ui/newtask/ChoiceRow\`, () => ({ ChoiceRow:'ChoiceRow' }))
+mock.module(${JSON.stringify(import.meta.resolve('react-native'))}, () => ({ FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({height:844}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./Text'))}, () => ({ Text: 'Text' }))
+mock.module(${JSON.stringify(import.meta.resolve('./kit'))}, () => ({ Button:'Button',Callout:'Callout',InlineError:'InlineError',Loading:'Loading',Sheet:'Sheet',SearchField:'SearchField',TextButton:'TextButton',useColors:()=>({}) }))
+mock.module(${JSON.stringify(import.meta.resolve('./theme'))}, () => ({ errorText:String }))
+mock.module(${JSON.stringify(import.meta.resolve('./newtask/ChoiceRow'))}, () => ({ ChoiceRow:'ChoiceRow' }))
 let discoverCalls = 0
 let discoverResult: any = {
   id: 'antigravity-acp',
@@ -281,7 +316,7 @@ const emptyReadyDir = {
   ],
 }
 let skipFlags: Array<boolean | undefined> = []
-mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
+mock.module(${JSON.stringify(import.meta.resolve('../core/runtimeCatalog'))}, () => ({
   ANTIGRAVITY_LOGIN_GUIDANCE: '请先在电脑终端运行 agy acp --login 完成登录，然后回到这里刷新。',
   ANTIGRAVITY_PROVIDER_ID: 'antigravity-acp',
   antigravityAccountLabel: () => null,
@@ -313,7 +348,7 @@ mock.module(\`\${root}/mobile/src/core/runtimeCatalog\`, () => ({
       : [{ id: 'agent-default', name: 'Antigravity 默认模型' }]
   },
 }))
-const { useRuntimeChoice } = await import(\`\${root}/mobile/src/ui/RuntimePicker\`)
+const { useRuntimeChoice } = await import(${JSON.stringify(import.meta.resolve('./RuntimePicker'))})
 const client = {}
 let choice: ReturnType<typeof useRuntimeChoice>
 let epoch = 0

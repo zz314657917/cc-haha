@@ -48,7 +48,8 @@
     "modelApiFormats": [
       {
         "prefixes": [
-          "claude-"
+          "claude-",
+          "gemini-"
         ],
         "apiFormat": "anthropic"
       }

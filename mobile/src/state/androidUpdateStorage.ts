@@ -1,5 +1,5 @@
 import type { Storage } from './storage'
-import type { UpdateSource } from '../core/androidUpdateModel'
+import { androidReleaseUrls, type UpdateSource } from '../core/androidUpdateModel'
 
 const STORAGE_KEY = 'cc-haha.android-update'
 const SHA256_RE = /^[a-f0-9]{64}$/
@@ -59,8 +59,14 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
-function isHttpsUrl(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith('https://') && value.length <= 512
+function hasTrustedReleaseUrls(item: Record<string, unknown>): item is Record<string, unknown> & {
+  releaseUrl: string
+  downloadUrl: string
+} {
+  if (typeof item.tag !== 'string' || typeof item.asset !== 'string') return false
+  const { releaseUrl, downloadUrl } = androidReleaseUrls(item.tag, item.asset)
+  return releaseUrl.length <= 512 && downloadUrl.length <= 512 &&
+    item.releaseUrl === releaseUrl && item.downloadUrl === downloadUrl
 }
 
 function parseDownloaded(value: unknown): PersistedDownloadedApk | null {
@@ -71,8 +77,7 @@ function parseDownloaded(value: unknown): PersistedDownloadedApk | null {
     typeof item.tag !== 'string' || !TAG_RE.test(item.tag) ||
     typeof item.asset !== 'string' || !ASSET_RE.test(item.asset) ||
     typeof item.sha256 !== 'string' || !SHA256_RE.test(item.sha256) ||
-    !isHttpsUrl(item.releaseUrl) ||
-    !isHttpsUrl(item.downloadUrl) ||
+    !hasTrustedReleaseUrls(item) ||
     !isFiniteNonNegative(item.verifiedAt)
   ) {
     return null
@@ -101,8 +106,7 @@ function parsePartial(value: unknown): PersistedPartialDownload | null {
     typeof item.asset !== 'string' || !ASSET_RE.test(item.asset) ||
     typeof item.sha256 !== 'string' || !SHA256_RE.test(item.sha256) ||
     !isFiniteNonNegative(item.downloadedBytes) ||
-    !isHttpsUrl(item.downloadUrl) ||
-    !isHttpsUrl(item.releaseUrl) ||
+    !hasTrustedReleaseUrls(item) ||
     (item.via !== 'github' && item.via !== 'desktop')
   ) {
     return null

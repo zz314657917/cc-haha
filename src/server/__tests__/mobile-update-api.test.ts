@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { handleMobileUpdateApi } from '../api/mobileUpdate.js'
 import {
+  ANDROID_RELEASE_MANIFEST_URL,
+  buildGitHubApkUrl,
   isTrustedGitHubReleaseUrl,
   MOBILE_UPDATE_HEADER,
   MobileUpdateService,
@@ -75,8 +77,16 @@ async function callApi(service: MobileUpdateService, rawPath: string, init: Requ
 }
 
 describe('mobile-update API & service', () => {
+  test('pins the desktop manifest and APK to LuoyeAI releases', () => {
+    const manifest = makeManifest('a'.repeat(64))
+    const base = 'https://github.com/zz314657917/cc-haha/releases'
+    expect(ANDROID_RELEASE_MANIFEST_URL).toBe(`${base}/latest/download/mobile-release-android.json`)
+    expect(buildGitHubApkUrl(manifest)).toBe(`${base}/download/${manifest.tag}/${manifest.asset}`)
+  })
+
   test('trusted GitHub redirect allowlist accepts release asset hosts and rejects others', () => {
-    expect(isTrustedGitHubReleaseUrl(new URL('https://github.com/NanmiCoder/cc-haha/releases/latest'))).toBe(true)
+    expect(isTrustedGitHubReleaseUrl(new URL('https://github.com/NanmiCoder/cc-haha/releases/latest'))).toBe(false)
+    expect(isTrustedGitHubReleaseUrl(new URL('https://github.com/zz314657917/cc-haha/releases/latest'))).toBe(true)
     expect(isTrustedGitHubReleaseUrl(new URL('https://objects.githubusercontent.com/github-production-release-asset/1'))).toBe(true)
     expect(isTrustedGitHubReleaseUrl(new URL('https://release-assets.githubusercontent.com/1'))).toBe(true)
     expect(isTrustedGitHubReleaseUrl(new URL('http://objects.githubusercontent.com/1'))).toBe(false)
@@ -131,7 +141,7 @@ describe('mobile-update API & service', () => {
     expect(body1.available).toBe(true)
     expect(body1.manifest.version).toBe('0.1.7')
     expect(body1.cachedSizeBytes).toBeNull()
-    expect(body1.releaseUrl).toBe('https://github.com/NanmiCoder/cc-haha/releases/tag/v0.8.1')
+    expect(body1.releaseUrl).toBe('https://github.com/zz314657917/cc-haha/releases/tag/v0.8.1')
     expect(manifestHits).toBe(1)
 
     // Second /latest uses 60s cache.
@@ -323,7 +333,7 @@ describe('mobile-update API & service', () => {
           updateProxy: { mode: 'manual', url: 'http://127.0.0.1:7890' },
           network: { proxy: { mode: 'manual', url: 'http://127.0.0.1:8888' } },
         },
-        'https://github.com/NanmiCoder/cc-haha/releases/latest',
+        'https://github.com/zz314657917/cc-haha/releases/latest',
       )
       expect(fromUpdateProxy.proxy).toBe('http://127.0.0.1:7890')
 
@@ -332,7 +342,7 @@ describe('mobile-update API & service', () => {
           updateProxy: { mode: 'system', url: '' },
           network: { proxy: { mode: 'manual', url: 'http://127.0.0.1:8888' } },
         },
-        'https://github.com/NanmiCoder/cc-haha/releases/latest',
+        'https://github.com/zz314657917/cc-haha/releases/latest',
       )
       expect(fromNetworkProxy.proxy).toBe('http://127.0.0.1:8888')
 
@@ -341,7 +351,7 @@ describe('mobile-update API & service', () => {
         {
           network: { proxy: { mode: 'direct', url: '' } },
         },
-        'https://github.com/NanmiCoder/cc-haha/releases/latest',
+        'https://github.com/zz314657917/cc-haha/releases/latest',
       )
       expect(fromSystemBridge.proxy).toBe('http://127.0.0.1:19999')
 
@@ -349,7 +359,7 @@ describe('mobile-update API & service', () => {
       delete process.env.CC_HAHA_SYSTEM_PROXY_URL
       process.env.CC_HAHA_SYSTEM_PROXY_ERROR = 'secret-proxy-token-leak'
       expect(() =>
-        resolveDesktopUpdateProxyFetchOptions({}, 'https://github.com/NanmiCoder/cc-haha/releases/latest'),
+        resolveDesktopUpdateProxyFetchOptions({}, 'https://github.com/zz314657917/cc-haha/releases/latest'),
       ).toThrow('Desktop proxy is unavailable')
     } finally {
       if (prevBridge === undefined) delete process.env.CC_HAHA_SYSTEM_PROXY_URL

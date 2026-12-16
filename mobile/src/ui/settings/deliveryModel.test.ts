@@ -245,10 +245,9 @@ describe('settings summaries and copy', () => {
 
   test('about links point at the public repository', () => {
     expect(aboutLinks.guide).toBe('https://github.com/NanmiCoder/cc-haha')
-    for (const url of Object.values(aboutLinks))
-      expect(url.startsWith('https://github.com/NanmiCoder/cc-haha')).toBe(true)
-    expect(aboutLinks.issues.endsWith('/issues')).toBe(true)
-    expect(aboutLinks.license.endsWith('/LICENSE')).toBe(true)
+    expect(aboutLinks.issues).toBe('https://github.com/NanmiCoder/cc-haha/issues')
+    expect(aboutLinks.license).toBe('https://github.com/NanmiCoder/cc-haha/blob/main/LICENSE')
+    expect(aboutLinks.pushSetup).toBe('https://github.com/zz314657917/cc-haha/blob/main/mobile/PUSH_NOTIFICATIONS.md')
   })
 })
 

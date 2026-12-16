@@ -5,9 +5,9 @@ import path from 'node:path'
 import { SettingsService } from './settingsService.js'
 import { getNetworkProxyFetchOptions, normalizeNetworkSettings } from './networkSettings.js'
 
+export const GITHUB_RELEASES_BASE_URL = 'https://github.com/zz314657917/cc-haha/releases'
 export const ANDROID_RELEASE_MANIFEST_URL =
-  'https://github.com/NanmiCoder/cc-haha/releases/latest/download/mobile-release-android.json'
-export const GITHUB_RELEASES_BASE_URL = 'https://github.com/NanmiCoder/cc-haha/releases'
+  `${GITHUB_RELEASES_BASE_URL}/latest/download/mobile-release-android.json`
 export const MOBILE_UPDATE_HEADER = 'X-CC-Haha-Mobile-Update'
 
 const MAX_MANIFEST_BYTES = 64 * 1024
@@ -202,6 +202,7 @@ export function isTrustedGitHubReleaseUrl(url: URL): boolean {
   if (url.username || url.password) return false
   if (url.port && url.port !== '443') return false
   const host = url.hostname.toLowerCase()
+  if (host === 'github.com') return url.href.startsWith(`${GITHUB_RELEASES_BASE_URL}/`)
   if (EXACT_GITHUB_HOSTS.has(host)) return true
   if (
     host.endsWith('.githubusercontent.com') &&

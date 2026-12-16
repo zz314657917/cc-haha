@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError, type ApiClient } from './client'
+import { runtimeMatches } from './chatActions'
+import { runtimeModelSelection } from './runtimeCatalog'
 import {
   SessionTransport,
   type ConnectionState,
@@ -726,6 +728,28 @@ describe('transport lifecycle and outbound commands', () => {
     const second = await h.ready()
     expect(second.sent).toEqual([{ type: 'sync_state' }])
     expect(first.sent.filter((m) => m.type === 'user_message')).toHaveLength(1)
+    h.transport.dispose()
+  })
+
+  test('a Luoye model outside saved slots gates sending until its own runtime acknowledgement', async () => {
+    const h = harness()
+    const socket = await h.ready()
+    const chosen = runtimeModelSelection('luoye-account-42', {
+      id: 'gemini-new', name: 'gemini-new', family: 'Gemini', supported: true,
+    }, undefined)
+    const message = { type: 'user_message', content: 'Use the selected model' } as const
+    expect(h.transport.send({ type: 'set_runtime_config', ...chosen })).toBe(true)
+    expect(socket.sent.at(-1)).toEqual({
+      type: 'set_runtime_config', providerId: 'luoye-account-42', modelId: 'gemini-new',
+    })
+    const previous = { ...chosen, modelId: 'old-slot' }
+    socket.receive({ type: 'runtime_config_applied', ...previous, requestedConfig: previous })
+    expect(runtimeMatches(h.transport.state.runtime, chosen)).toBe(false)
+    expect(h.transport.send(message)).toBe(false)
+    socket.receive({ type: 'runtime_config_applied', ...chosen, requestedConfig: chosen })
+    expect(runtimeMatches(h.transport.state.runtime, chosen)).toBe(true)
+    expect(h.transport.send(message)).toBe(true)
+    expect(socket.sent.at(-1)).toEqual(message)
     h.transport.dispose()
   })
 

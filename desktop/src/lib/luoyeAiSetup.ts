@@ -53,8 +53,12 @@ const GPT_PREFERENCES = {
 
 const IMAGE_PREFERENCES = ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare']
 
+export function luoyeAiModelBaseId(id: string): string {
+  return id.trim().replace(/\[1m\]$/i, '').trim()
+}
+
 function pick(ids: readonly string[], preferred: readonly string[], fallback?: (id: string) => boolean): string | undefined {
-  const byLower = new Map(ids.map((id) => [id.toLowerCase(), id]))
+  const byLower = new Map(ids.map((id) => [luoyeAiModelBaseId(id).toLowerCase(), id]))
   for (const candidate of preferred) {
     const match = byLower.get(candidate.toLowerCase())
     if (match) return match
@@ -62,7 +66,14 @@ function pick(ids: readonly string[], preferred: readonly string[], fallback?: (
   return fallback ? ids.find(fallback) : undefined
 }
 
-const isGptChatModel = (id: string) => /^gpt-/i.test(id) && !/image|audio|realtime|tts|transcribe|embedding/i.test(id)
+function chatFamily(id: string) {
+  if (/image|audio|realtime|tts|transcribe|embedding|video|live|nano-banana/i.test(id)) return null
+  if (/^claude-/i.test(id)) return 'claude'
+  if (/^gpt-/i.test(id)) return 'gpt'
+  if (/^gemini-/i.test(id)) return 'gemini'
+  if (/^deepseek-/i.test(id)) return 'deepseek'
+  return null
+}
 
 export type LuoyeAiModelSelection = {
   claude: ModelMapping | null
@@ -71,15 +82,11 @@ export type LuoyeAiModelSelection = {
   imageModel: string | null
 }
 
-/**
- * Maps the gateway's live catalog onto provider slots. A sub2api key belongs to
- * one group, and a group serves one platform, so a key may carry only Claude or
- * only GPT. A family the catalog does not list is left out rather than pointed
- * at a model the key cannot call. A hidden catalog needs manual setup.
- */
+/** Keep explicit family selections separate from the shared provider's defaults. */
 export function selectLuoyeAiModels(modelIds: readonly string[]): LuoyeAiModelSelection {
-  const ids = [...new Set(modelIds.map((id) => id.trim()).filter(Boolean))]
-  const imageModel = pick(ids, IMAGE_PREFERENCES, (id) => /gpt-image/i.test(id)) ?? null
+  const catalog = [...new Set(modelIds.map((id) => id.trim()).filter(Boolean))]
+  const imageModel = pick(catalog, IMAGE_PREFERENCES, (id) => /^gpt-image/i.test(id)) ?? null
+  const ids = catalog.filter(id => chatFamily(id))
 
   const opus = pick(ids, CLAUDE_PREFERENCES.opus, (id) => /^claude-opus/i.test(id))
   const sonnet = pick(ids, CLAUDE_PREFERENCES.sonnet, (id) => /^claude-sonnet/i.test(id))
@@ -94,7 +101,7 @@ export function selectLuoyeAiModels(modelIds: readonly string[]): LuoyeAiModelSe
       }
     : null
 
-  const gptMain = pick(ids, GPT_PREFERENCES.main, isGptChatModel)
+  const gptMain = pick(ids, GPT_PREFERENCES.main, id => chatFamily(id) === 'gpt')
   const gpt: ModelMapping | null = gptMain
     ? {
         main: gptMain,
@@ -107,16 +114,32 @@ export function selectLuoyeAiModels(modelIds: readonly string[]): LuoyeAiModelSe
   return { claude, gpt, imageModel }
 }
 
+function sharedDefaults(modelIds: readonly string[], { claude, gpt }: LuoyeAiModelSelection): ModelMapping | null {
+  const ids = modelIds.map(id => id.trim())
+  if (claude) {
+    const fable = ids.find(id => /^claude-fable/i.test(id) && chatFamily(id) === 'claude')
+    return { ...claude, fable: fable ?? claude.opus }
+  }
+  if (gpt) return { ...gpt, fable: gpt.opus }
+  const main = ids.find(id => chatFamily(id) === 'gemini') ?? ids.find(id => chatFamily(id) === 'deepseek')
+  return main ? { main, fable: main, opus: main, sonnet: main, haiku: main } : null
+}
+
+/** The five slots are defaults, not a limit on the groups available to this key. */
+export function selectLuoyeAiDefaultModels(modelIds: readonly string[]): ModelMapping | null {
+  return sharedDefaults(modelIds, selectLuoyeAiModels(modelIds))
+}
+
 export type LuoyeAiFamily = 'claude' | 'gpt'
 export type LuoyeAiScope = 'shared' | LuoyeAiFamily
 
 /** Identity is based on the endpoint/preset and model, not the editable label or masked key. */
-export function luoyeAiFamily(provider: Pick<SavedProvider, 'presetId' | 'baseUrl' | 'models'>): LuoyeAiFamily | null {
+export function luoyeAiFamily(provider: Pick<SavedProvider, 'presetId' | 'baseUrl' | 'models'>): LuoyeAiScope | null {
   // Account-managed records are separate from the manual key setup families.
   if ('id' in provider && typeof provider.id === 'string' && /^luoye-account-[1-9]\d{0,15}$/.test(provider.id)) return null
   if (!isLuoyeAiProvider(provider)) return null
-  const main = provider.models.main.trim()
-  return /^claude-/i.test(main) ? 'claude' : isGptChatModel(main) ? 'gpt' : null
+  const family = chatFamily(provider.models.main.trim())
+  return family === 'gemini' || family === 'deepseek' ? 'shared' : family
 }
 
 export type LuoyeAiCreateAttempt = { input: CreateProviderInput; previousIds: Set<string> }
@@ -125,14 +148,15 @@ export type LuoyeAiCreateAttempt = { input: CreateProviderInput; previousIds: Se
  * A masked key is not an identity. Match all submitted public settings and require one new ID. */
 export function recoverLuoyeAiCreate({ input, previousIds }: LuoyeAiCreateAttempt, providers: readonly SavedProvider[]): SavedProvider | undefined {
   const added = providers.filter(provider => !previousIds.has(provider.id))
-  const matches = added.filter(p => p.name === input.name && p.presetId === input.presetId && p.baseUrl === input.baseUrl
+  const family = luoyeAiFamily(input)
+  const matches = added.filter(p => luoyeAiFamily(p) === family && p.name === input.name && p.presetId === input.presetId && p.baseUrl === input.baseUrl
     && p.apiFormat === input.apiFormat && p.authStrategy === input.authStrategy
     && (p.apiKey === input.apiKey || !p.apiKey || /^[*•]+$/.test(p.apiKey))
     && (['main', 'fable', 'haiku', 'sonnet', 'opus'] as const).every(slot => p.models[slot] === input.models[slot])
     && p.imageGeneration?.model === input.imageGeneration?.model && p.imageGeneration?.protocol === input.imageGeneration?.protocol
     && !p.imageGeneration?.baseUrl && !p.imageGeneration?.apiKey && !p.notes && !p.proxy)
   if (matches.length === 1) return matches[0]
-  if (added.length || providers.some(p => luoyeAiFamily(p) === luoyeAiFamily(input))) {
+  if (added.length || providers.some(p => luoyeAiFamily(p) === family)) {
     throw new LuoyeAiSetupError('uncertain-save', 'Cannot identify the saved configuration')
   }
   return undefined
@@ -200,9 +224,13 @@ export function buildLuoyeAiProviderInputs(
   probe: LuoyeAiProbe,
   names: { claude: string; gpt: string },
   scope: LuoyeAiScope = 'shared',
-): CreateProviderInput[] {
+): [CreateProviderInput] {
   const selection = selectLuoyeAiModels(probe.modelIds)
-  const base = {
+  const models = scope === 'shared' ? sharedDefaults(probe.modelIds, selection) : selection[scope]
+  if (!models) throw new LuoyeAiSetupError('unsupported', 'No supported chat model for this selection')
+  return [{
+    name: scope === 'shared' ? LUOYEAI_PRESET.name : names[scope],
+    models,
     presetId: LUOYEAI_PRESET_ID,
     apiKey,
     baseUrl: probe.baseUrl,
@@ -211,12 +239,7 @@ export function buildLuoyeAiProviderInputs(
     ...(selection.imageModel && {
       imageGeneration: { model: selection.imageModel, protocol: 'openai_images' as const },
     }),
-  }
-  const inputs: CreateProviderInput[] = []
-  if (selection.claude && scope !== 'gpt') inputs.push({ ...base, name: names.claude, models: selection.claude })
-  if (selection.gpt && scope !== 'claude') inputs.push({ ...base, name: names.gpt, models: selection.gpt })
-  if (!inputs.length) throw new LuoyeAiSetupError('unsupported', 'No supported chat model for this selection')
-  return inputs
+  }]
 }
 
 /** The first-run prompt is for a fresh install: any saved provider means setup already happened. */

@@ -49,6 +49,13 @@ type AuthStatusResponse = {
   localAgentStatus?: AntigravityStatusState
 }
 
+export const LUOYE_CATALOG_FAMILIES = ['GPT', 'Claude', 'Gemini', 'DeepSeek', 'Other'] as const
+export type LuoyeCatalogModel = {
+  id: string
+  family: typeof LUOYE_CATALOG_FAMILIES[number]
+  supported: boolean
+}
+
 export type NodeHealthResult = {
   region: 'hk' | 'us'
   status: 'responded' | 'denied' | 'authRequired' | 'timeout' | 'dns' | 'tls' | 'limited' | 'redirect' | 'httpError' | 'network'
@@ -57,6 +64,10 @@ export type NodeHealthResult = {
 }
 
 export const providersApi = {
+  luoyeCatalog(id: string, signal?: AbortSignal) {
+    return api.get<{ models: LuoyeCatalogModel[] }>(`/api/providers/${encodeURIComponent(id)}/luoye-catalog`, { signal })
+  },
+
   checkLuoyeNode(region: NodeHealthResult['region'], apiKey?: string) {
     return api.post<NodeHealthResult>('/api/providers/luoye-node-health', { region, apiKey })
   },

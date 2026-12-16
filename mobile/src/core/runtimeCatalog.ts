@@ -5,7 +5,7 @@ import {
   type ModelReasoningApiFormat,
   type ModelReasoningProviderKind,
 } from '../../../src/shared/modelReasoning'
-import type { ApiClient } from './client'
+import { ApiError, type ApiClient } from './client'
 import type { PermissionMode, RuntimeConfig } from './types'
 
 export const ANTIGRAVITY_PROVIDER_ID = 'antigravity-acp' as const
@@ -91,9 +91,12 @@ export type Provider = {
   models: Record<string, string>
   model1mSupport?: Record<string, boolean>
 }
+const LUOYE_FAMILIES = ['GPT', 'Claude', 'Gemini', 'DeepSeek', 'Other'] as const
 export type Model = {
   id: string
   name: string
+  family?: (typeof LUOYE_FAMILIES)[number]
+  supported?: boolean
   description?: string
   context?: string
   supportedReasoningEfforts?: string[]
@@ -109,6 +112,7 @@ export type RuntimeSource = {
   name: string
   auth: 'ready' | 'missing' | 'error'
   builtin: boolean
+  luoyeCatalog?: boolean
   kind?: 'acp'
   runtimeStatus?: AntigravityConnectionStatus
 }
@@ -451,6 +455,11 @@ export function runtimeSourceName(
 export const runtimeProviderIdentity = (id: string | null) =>
   id === 'claude-official' ? null : id
 
+function isLuoyeProvider(provider: Provider): boolean {
+  if (provider.presetId !== 'luoyeai' && !provider.id.startsWith('luoye-account-')) return false
+  return provider.baseUrl === 'https://cn-api.3zapi.com/v1' || provider.baseUrl === 'https://ai.3zapi.com/v1'
+}
+
 export async function loadRuntimeDirectory(
   client: ApiClient,
   signal: AbortSignal
@@ -504,6 +513,7 @@ export async function loadRuntimeDirectory(
           name: provider.name,
           auth: 'ready' as const,
           builtin: false,
+          ...(isLuoyeProvider(provider) ? { luoyeCatalog: true } : {}),
         })),
       ...(antigravitySource ? [antigravitySource] : []),
     ],
@@ -561,12 +571,43 @@ export function savedProviderModels(
   })
 }
 
+async function loadLuoyeModels(
+  client: ApiClient,
+  provider: Provider,
+  presets: ProviderPreset[],
+  signal: AbortSignal
+): Promise<Model[]> {
+  let response: { models?: unknown }
+  try {
+    response = await client.get(`/api/providers/${encodeURIComponent(provider.id)}/luoye-catalog`, { signal })
+  } catch (error) {
+    if (signal.aborted) throw error
+    if (error instanceof ApiError) {
+      if (error.status === 404) return savedProviderModels(provider, presets)
+      if (error.status === 401 || error.status === 403)
+        throw new Error('落叶AI 授权失败，请在电脑上重新登录或检查 API Key 后刷新。')
+    }
+    throw new Error('无法读取落叶AI 模型，请检查网络后刷新重试。')
+  }
+  if (!Array.isArray(response?.models)) throw new Error('模型目录格式异常，请刷新重试。')
+  const seen = new Set<string>()
+  const models: Model[] = []
+  for (const row of response.models) {
+    const id = typeof row?.id === 'string' ? row.id.trim() : ''
+    const family = LUOYE_FAMILIES.find(value => value === row?.family)
+    if (!id || !family || typeof row.supported !== 'boolean' || seen.has(id)) continue
+    seen.add(id)
+    models.push({ id, name: id, family, supported: row.supported })
+  }
+  return models.sort((a, b) => LUOYE_FAMILIES.indexOf(a.family!) - LUOYE_FAMILIES.indexOf(b.family!))
+}
+
 export async function loadRuntimeModels(
   client: ApiClient,
   directory: RuntimeDirectory,
   providerId: string | null,
   signal: AbortSignal,
-  options?: { skipEmptyAntigravityDiscover?: boolean }
+  options?: { skipEmptyAntigravityDiscover?: boolean; skipLuoyeCatalog?: boolean }
 ): Promise<Model[]> {
   if (providerId === ANTIGRAVITY_PROVIDER_ID) {
     const status = directory.antigravity
@@ -582,12 +623,14 @@ export async function loadRuntimeModels(
   }
   const source = directory.sources.find((value) => value.id === providerId)
   if (!source || source.auth !== 'ready') return []
+  const saved = directory.providers.find((value) => value.id === providerId)
+  if (saved && isLuoyeProvider(saved) && !options?.skipLuoyeCatalog)
+    return loadLuoyeModels(client, saved, directory.presets, signal)
   if (
     providerId ===
     runtimeProviderIdentity(directory.defaults.provider?.id ?? null)
   )
     return directory.defaults.models
-  const saved = directory.providers.find((value) => value.id === providerId)
   if (saved) return savedProviderModels(saved, directory.presets)
   // The real endpoint rejects saved-provider IDs. Never temporarily activate one to inspect it.
   return (
