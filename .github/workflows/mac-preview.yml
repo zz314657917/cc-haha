@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   package:
@@ -88,11 +88,11 @@ jobs:
           bin="$unpacked/src-tauri/binaries"
           pty="$unpacked/node_modules/node-pty/prebuilds/darwin-$ARCH"
           codesign --verify --deep --strict --verbose=2 "$app"
-          for file in "$app/Contents/MacOS/LuoyeAI" "$bin/claude-sidecar-$SIDECAR_TARGET_TRIPLE" "$bin/rg" "$bin/cloudflared-$SIDECAR_TARGET_TRIPLE" "$pty/spawn-helper"; do
+          for file in "$app/Contents/MacOS/LuoyeAI" "$bin/claude-sidecar-$SIDECAR_TARGET_TRIPLE" "$bin/rg" "$bin/cloudflared-$SIDECAR_TARGET_TRIPLE" "$pty/spawn-helper" "$pty/pty.node"; do
+            test -f "$file"
             test -x "$file"
-            lipo -verify_arch "$CPU" "$file"
+            lipo "$file" -verify_arch "$CPU"
           done
-          lipo -verify_arch "$CPU" "$pty/pty.node"
           test -s "$resources/app.asar"
           test -s "$unpacked/dist/index.html"
           test -s "$unpacked/dist/m/index.html"
@@ -112,3 +112,31 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  publish-preview:
+    needs: package
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both verified architecture artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mac-preview-*
+          path: preview-assets
+          merge-multiple: true
+      - name: Verify checksums and publish the isolated prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shasum -a 256 --check preview-assets/*.dmg.sha256
+          gh release create v0.9.6-mac-preview.1 \
+            preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-arm64.dmg \
+            preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-arm64.dmg.sha256 \
+            preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-x64.dmg \
+            preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-x64.dmg.sha256 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title '落叶AI macOS 测试版 0.9.6 (预发布)' \
+            --notes '无签名 Mac 测试版；首次启动需在 macOS 安全设置中手动允许。本测试版不包含 Computer Use，也不支持正式版自动更新。\n\n包含 Apple 芯片（arm64）和 Intel（x64）安装包。SHA-256 文件随包提供。' \
+            --prerelease
