@@ -1,0 +1,114 @@
+name: Mac Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            triple: aarch64-apple-darwin
+            cpu: arm64
+          - runner: macos-15-intel
+            arch: x64
+            triple: x86_64-apple-darwin
+            cpu: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      SIDECAR_TARGET_TRIPLE: ${{ matrix.triple }}
+      ARCH: ${{ matrix.arch }}
+      CPU: ${{ matrix.cpu }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$CPU"
+          for dir in . desktop adapters mobile; do
+            (cd "$dir" && bun install --frozen-lockfile)
+          done
+      - name: Build preview without the Computer Use helper
+        working-directory: desktop
+        shell: bash
+        run: |
+          bun run prepare:ripgrep
+          bun run prepare:cloudflared
+          bun run ./scripts/build-sidecars.ts --mac-preview
+          CC_HAHA_RUN_COMPILED_SIDECAR_SMOKE=1 bun run vitest run scripts/build-sidecars.test.ts -t 'compiled sidecar local-index smoke'
+          bun run build
+          bun run build:electron
+      - name: Package ad-hoc DMG with license notices
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs')
+          const pkg = require('./package.json')
+          pkg.version += '-mac-preview.1'
+          pkg.build.mac.extraResources = pkg.build.win.extraResources.filter(item => item.to.startsWith('licenses/'))
+          pkg.build.mac.identity = '-'
+          pkg.build.mac.notarize = false
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2))
+          NODE
+          node node_modules/electron-builder/out/cli/cli.js --mac dmg "--$ARCH" --publish never
+      - name: Check the contents of the actual disk image
+        working-directory: desktop/build-artifacts/electron
+        shell: bash
+        run: |
+          shopt -s nullglob
+          images=(LuoyeAI-*-mac-preview.1-macOS-"$ARCH".dmg)
+          test "${#images[@]}" = 1
+          dmg=${images[0]}
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/LuoyeAI.app"
+          resources="$app/Contents/Resources"
+          unpacked="$resources/app.asar.unpacked"
+          bin="$unpacked/src-tauri/binaries"
+          pty="$unpacked/node_modules/node-pty/prebuilds/darwin-$ARCH"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for file in "$app/Contents/MacOS/LuoyeAI" "$bin/claude-sidecar-$SIDECAR_TARGET_TRIPLE" "$bin/rg" "$bin/cloudflared-$SIDECAR_TARGET_TRIPLE" "$pty/spawn-helper"; do
+            test -x "$file"
+            lipo -verify_arch "$CPU" "$file"
+          done
+          lipo -verify_arch "$CPU" "$pty/pty.node"
+          test -s "$resources/app.asar"
+          test -s "$unpacked/dist/index.html"
+          test -s "$unpacked/dist/m/index.html"
+          for notice in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do
+            test -s "$resources/licenses/cc-haha/$notice"
+          done
+          helpers=("$bin"/cc-haha-computer-use* "$bin"/cu-helper*)
+          test "${#helpers[@]}" = 0
+          "$bin/rg" --version
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-preview-${{ matrix.arch }}
+          path: |
+            desktop/build-artifacts/electron/*-mac-preview.1-macOS-${{ matrix.arch }}.dmg
+            desktop/build-artifacts/electron/*-mac-preview.1-macOS-${{ matrix.arch }}.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

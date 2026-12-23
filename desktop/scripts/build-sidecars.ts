@@ -77,7 +77,8 @@ console.log(`[build-sidecars] Built desktop sidecar for ${targetTriple} (${bunTa
 // re-sign cu-helper here: native/cu-helper/build.sh already signs it with a
 // STABLE identity + hardened runtime, and re-signing would rotate its TCC
 // identity, dropping the user's Accessibility + Screen Recording grants.
-const cuHelperArch = resolveCuHelperArch(targetTriple)
+// Preview packages ship no Computer Use helper. Normal builds still require its stable signature.
+const cuHelperArch = process.argv.includes('--mac-preview') ? null : resolveCuHelperArch(targetTriple)
 if (process.platform === 'darwin' && cuHelperArch) {
   await buildCuHelper(cuHelperArch)
 }

@@ -725,6 +725,12 @@ describe('build-sidecars cu-helper macOS gating', () => {
     expect(guarded).not.toBeNull()
   })
 
+  it('omits the helper only for the explicit Mac preview build', () => {
+    expect(readBuildScript()).toContain(
+      "const cuHelperArch = process.argv.includes('--mac-preview') ? null : resolveCuHelperArch(targetTriple)",
+    )
+  })
+
   it('invokes native/cu-helper/build.sh from the cu-helper build step', () => {
     const source = readBuildScript()
     expect(source).toMatch(/'native',\s*'cu-helper',\s*'build\.sh'/)
