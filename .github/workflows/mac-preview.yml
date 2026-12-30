@@ -130,8 +130,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shasum -a 256 --check preview-assets/*.dmg.sha256
-          gh release create v0.9.6-mac-preview.1 \
+          (cd preview-assets && shasum -a 256 --check LuoyeAI-0.9.6-mac-preview.1-macOS-{arm64,x64}.dmg.sha256)
+          gh release create v0.9.6-mac-preview.1 --target "$GITHUB_SHA" \
             preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-arm64.dmg \
             preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-arm64.dmg.sha256 \
             preview-assets/LuoyeAI-0.9.6-mac-preview.1-macOS-x64.dmg \
