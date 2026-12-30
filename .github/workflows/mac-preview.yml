@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-latest
             arch: arm64
             triple: aarch64-apple-darwin
             cpu: arm64
@@ -88,11 +88,16 @@ jobs:
           bin="$unpacked/src-tauri/binaries"
           pty="$unpacked/node_modules/node-pty/prebuilds/darwin-$ARCH"
           codesign --verify --deep --strict --verbose=2 "$app"
-          for file in "$app/Contents/MacOS/LuoyeAI" "$bin/claude-sidecar-$SIDECAR_TARGET_TRIPLE" "$bin/rg" "$bin/cloudflared-$SIDECAR_TARGET_TRIPLE" "$pty/spawn-helper" "$pty/pty.node"; do
+          set -x
+          for file in "$app/Contents/MacOS/LuoyeAI" "$bin/claude-sidecar-$SIDECAR_TARGET_TRIPLE" "$bin/rg" "$bin/cloudflared-$SIDECAR_TARGET_TRIPLE" "$pty/spawn-helper"; do
             test -f "$file"
             test -x "$file"
             lipo "$file" -verify_arch "$CPU"
           done
+          # Node loads the native addon as a library, not an executable.
+          test -f "$pty/pty.node"
+          lipo "$pty/pty.node" -verify_arch "$CPU"
+          node -e 'require("node:assert/strict").equal(typeof require(process.argv[1]).fork, "function")' "$pty/pty.node"
           test -s "$resources/app.asar"
           test -s "$unpacked/dist/index.html"
           test -s "$unpacked/dist/m/index.html"
